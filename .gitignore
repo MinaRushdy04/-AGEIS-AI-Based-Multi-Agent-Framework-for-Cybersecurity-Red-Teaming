@@ -14,5 +14,8 @@ wheels/
 # Folder/files used for internal testing
 sandbox/
 testing don't touch.py
-# Orchestrator run logs
+# Orchestrator run logs and generated reports (bind-mounted into the
+# sandbox container at /opt/aegis/runs and /opt/aegis/reports — see
+# docker-compose.yml and Dockerfile.sandbox)
 runs/
+reports/

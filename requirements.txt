@@ -1,3 +1,0 @@
-langchain-gemini>=0.1.1
-google-generativeai
-python-dotenv

@@ -25,7 +25,7 @@ Engagement.
 | **Contracts** (`core/contracts.py`) | `Finding`, `Task`, `AgentResult`, and the `Agent` protocol. Agents never write state; the orchestrator records results. |
 | **RoE** (`core/roe.py` + `plan/roe.json`) | Scope allowlist and its enforcement — a code‑level guard rail that complements network isolation. |
 | **Store** (`core/store.py`) | Persistent run log / results (SQLite). |
-| **Exec API** (`exec_server.py`) | Decepticon‑compatible `/execute` daemon that runs tool commands inside the sandbox, behind a command whitelist **and** RoE enforcement. |
+| **Exec API** (`exec_server.py`) | A hardened, Decepticon‑compatible `/execute` daemon (command whitelist + RoE enforcement). Built and tested, but **not currently wired into the pipeline** — every tool wrapper calls its CLI binary directly via `subprocess` inside the same container the orchestrator runs in, so there's no HTTP hop to make yet. Kept for a future milestone where the orchestrator and the tools run on separate hosts. |
 
 ---
 
@@ -35,7 +35,7 @@ Engagement.
 
 | Service | Role | Scope |
 |---------|------|-------|
-| **sandbox** | Kali attacker container (runs the tools + Exec API) | attacker |
+| **sandbox** | Kali attacker container — runs the offensive tools *and* the `graduation_project` orchestrator itself (installed editable at `/opt/aegis`), since every tool wrapper calls its CLI binary directly | attacker |
 | **dvwa** | Damn Vulnerable Web Application — the target | **in scope** |
 | **metasploitable2** | Reserve target | **out of scope** (not authorized) |
 | **bridge / infra** | Network / management‑plane placeholders | out of scope |
@@ -54,7 +54,7 @@ Engagement.
 | 1 | **Recon** | RECON / ENUMERATE | ✅ built — nmap, nikto, gobuster, header_check |
 | 2 | **Exploit** | EXPLOIT | ✅ built — SQLi, LFI, brute force, reflected XSS |
 | 3 | **Verifier** | VERIFY | ✅ built — independent reproduction + negative control |
-| 4 | **Reporter** | REPORT | ⏳ pending (scaffold) — report content ready (`report_schema.py`, `attack_map.py`) |
+| 4 | **Reporter** | REPORT | ✅ built — schema‑validated `ReportFinding`s (`report_schema.py`, `attack_map.py`) rendered to a Markdown report |
 
 ---
 
@@ -89,13 +89,19 @@ Scope and boundaries live in **`plan/roe.json`** (human‑readable summary in
 at two layers:
 
 1. **Orchestrator guard rail** (`RulesOfEngagement.from_roe_file`) — every target
-   is checked against the in‑scope allowlist before any agent acts.
-2. **Exec API chokepoint** (`exec_server.py`) — every command is checked before
-   it runs: out‑of‑scope hosts, destructive command patterns (`rm -rf /`,
-   `mkfs`, `dd of=/dev/…`), and forbidden destinations (e.g. cloud‑metadata IPs)
-   are rejected with HTTP 403.
+   is checked against the in‑scope allowlist before any agent acts. This is the
+   layer that's actually active in the current pipeline.
+2. **Per‑agent re‑check** — each agent (Recon/Exploit/Verifier/Reporter)
+   independently re‑validates scope on the target it's handed, rather than
+   trusting the orchestrator's check alone (defense in depth, in case an
+   agent is ever invoked some other way).
+3. **Exec API chokepoint** (`exec_server.py`) — the same out‑of‑scope‑host /
+   destructive‑pattern / forbidden‑destination checks (`rm -rf /`, `mkfs`,
+   `dd of=/dev/…`) also exist at the execution‑daemon level, but that daemon
+   isn't currently in the request path (see Architecture above) — it's a
+   second chokepoint ready for when/if tool execution moves off‑container.
 
-Only **DVWA** is in scope; everything else is denied.
+Only **DVWA** is in scope; everything else is denied by the active (#1/#2) layers.
 
 ---
 
@@ -135,7 +141,17 @@ docker compose exec sandbox bash /tmp/sandbox_escape_test.sh
 
 # 3) Run the test suite
 python -m pytest -q
+
+# 4) Run the full engagement (recon -> exploit -> verify -> report) against DVWA.
+#    The sandbox image has both the offensive tools and the orchestrator
+#    package installed, so this runs inside the same container as the tools.
+docker compose run --rm sandbox python3 -m graduation_project.main
 ```
+
+Step 4 writes `runs/engagement.sqlite3` (the full event/finding log) and
+`reports/<run_id>.md` (the rendered report) back onto the host — both are
+bind‑mounted from `docker-compose.yml`, so they survive after the one‑off
+container exits.
 
 DVWA is reachable for inspection at `http://localhost:8080/`
 (default credentials `admin` / `password`, security level `low`).
@@ -144,9 +160,11 @@ DVWA is reachable for inspection at `http://localhost:8080/`
 
 ## Tech Stack
 
-- **Language:** Python ≥ 3.12 (package `graduation_project` under `src/`)
+- **Language:** Python ≥ 3.12 (package `graduation_project` under `src/`, installed
+  editable into the sandbox image at `/opt/aegis` — one dependency source of
+  truth: `pyproject.toml` + `uv.lock`)
 - **Orchestration:** deterministic scheduler + agent protocol (Decepticon‑compatible contracts)
-- **Exec API:** FastAPI (`/execute`, `/healthz`)
+- **Exec API:** FastAPI (`/execute`, `/healthz`) — built, tested, not currently wired in (see Architecture)
 - **Lab:** Docker Compose — Kali sandbox, DVWA target, isolated networks
 - **Tooling:** nmap, nikto, gobuster, sqlmap, hydra, metasploit
 - **Target:** DVWA (Damn Vulnerable Web Application)
@@ -155,8 +173,19 @@ DVWA is reachable for inspection at `http://localhost:8080/`
 
 ## Project Status
 
-**Done:** isolated lab + tooling, Recon / Exploit / Verifier agents, exploit tool
-wrappers, machine‑enforced RoE, and the full security‑methodology documentation.
+**Done:** isolated lab + tooling, all four agents (Recon / Exploit / Verifier /
+Reporter) built and unit‑tested where testable without the live lab, exploit
+tool wrappers (all 12 DVWA vulnerability classes), machine‑enforced RoE,
+the orchestrator package installed into the sandbox image so
+`docker compose run --rm sandbox python3 -m graduation_project.main` runs a
+full `recon → exploit → verify → report` engagement end‑to‑end, and the full
+security‑methodology documentation.
 
-**Pending (team):** the Reporter agent scaffold and the end‑to‑end assembly
-(agent service in Compose + full `recon → exploit → verify → report` run).
+**Pending (team):** dynamic/adaptive planning (today's plan is a static,
+fixed 5‑objective list set at engagement start — see
+`IMPLEMENTATION_STATUS.md` for what that would take); wider agent roster /
+target coverage beyond DVWA; deciding whether the Exec API (`exec_server.py`)
+is ever worth wiring back in for a multi‑host deployment.
+
+See `IMPLEMENTATION_STATUS.md` for the detailed, as‑of‑commit breakdown of
+what's implemented, what's a deliberate scope decision, and what's open.

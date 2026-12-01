@@ -2,6 +2,19 @@
 """
 Exec API — sandbox command-execution daemon (Step 4).
 -----------------------------------------------------------------------------
+STATUS: not currently wired into the running pipeline. Dockerfile.sandbox no
+longer builds or starts this as the sandbox container's process, and no
+agent (agents/recon/*, agents/exploit/*) calls it over HTTP — every tool
+wrapper shells out to the local CLI binary directly via subprocess, because
+the orchestrator and the attack tools run in the same container. This file
+is kept as working, tested infrastructure for a future milestone where the
+orchestrator and the tools genuinely need to live in separate hosts/
+containers; it is not dead code to delete, just not on the critical path.
+If you do wire it back in, every tool wrapper under agents/ would need to
+send its command here (POST /execute) instead of calling subprocess.run()
+directly, and Dockerfile.sandbox would need its uvicorn/fastapi install and
+EXPOSE 9999 restored.
+-----------------------------------------------------------------------------
 Implements the Decepticon sandbox-daemon contract 1:1, so the AI agents
 (which follow Decepticon's contract) plug straight in:
 
