@@ -6,15 +6,15 @@ count, per spec:
     3. Mark CONFIRMED or REJECTED with a one-line reason.
 Only CONFIRMED findings move forward to the Reporter.
 
-What's implemented here vs. what's a stub, and why:
+What's implemented here, and why it's structured this way:
 
-  - Step 1 (actually resending the payload to the target) is a STUB
-    (`_reproduce`). Resending an injection/attack payload and interpreting
-    the response is itself performing exploitation — the same category of
-    action the Exploit agent's technique handlers do — so it belongs with
-    whoever writes those handlers. Don't duplicate that HTTP-sending code
-    here: have `_reproduce` call the exact same sending function the
-    Exploit agent already wrote for that technique.
+  - Step 1 (actually resending the payload to the target) is implemented in
+    `_reproduce` by calling the Exploit agent's own `resend_payload()` —
+    never new HTTP-sending code of its own. Resending an injection/attack
+    payload and interpreting the response is itself performing
+    exploitation — the same category of action the Exploit agent's
+    technique handlers do — so the sending logic stays owned by whoever
+    writes those handlers; this agent only reuses it.
 
   - Steps 2 and 3 (comparing the reproduced evidence against what was
     claimed, and deciding CONFIRMED/REJECTED with a reason) ARE fully

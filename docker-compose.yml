@@ -16,8 +16,12 @@ services:
       dockerfile: Dockerfile.sandbox
     container_name: sandbox
     volumes:
-      # read-only machine RoE so the Exec API can enforce scope (plan/roe.json)
-      - ./plan:/opt/plan:ro
+      # Mounted where main.py's own path arithmetic
+      # (Path(__file__).resolve().parents[2], from /opt/aegis/src/graduation_project/main.py)
+      # expects plan/roe.json, runs/engagement.sqlite3, and reports/*.md to live.
+      - ./plan:/opt/aegis/plan:ro
+      - ./runs:/opt/aegis/runs
+      - ./reports:/opt/aegis/reports
     networks:
       - sandbox-net
 

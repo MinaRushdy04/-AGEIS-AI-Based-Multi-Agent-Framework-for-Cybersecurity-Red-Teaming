@@ -54,11 +54,26 @@ RUN sed -i 's/\r$//' /usr/local/bin/verify_tooling.sh \
     && chmod +x /usr/local/bin/verify_tooling.sh \
     && /usr/local/bin/verify_tooling.sh
 
-# ---- Exec API (Step 4): FastAPI command-execution daemon --------------------
-# Installed at BUILD time (host online); serves OFFLINE at runtime inside Kali.
-RUN pip install --no-cache-dir --break-system-packages --retries 10 \
-      fastapi "uvicorn[standard]"
-COPY exec_server.py /opt/exec_server.py
+# ---- The orchestrator + agents package itself -------------------------------
+# main.py and the tool wrappers (nmap_scan.py, sqlmap_scan.py, hydra_scan.py,
+# the exploit agent's curl calls, ...) shell out to LOCAL CLI binaries via
+# subprocess — they do not call a remote exec daemon. So the one container
+# that needs both the offensive tools AND the Python package installed is
+# THIS one. Installed editable (-e) so main.py's own path arithmetic
+# (Path(__file__).resolve().parents[2], used to locate plan/roe.json,
+# runs/, and reports/) resolves to /opt/aegis rather than a site-packages
+# copy — a plain, non-editable `pip install .` would break that.
+#
+# (exec_server.py — a hardened FastAPI "/execute" sandbox daemon — still
+# exists in the repo but is intentionally NOT built into this image. Nothing
+# in agents/ calls it over HTTP; wiring it in would add an HTTP hop with no
+# added isolation benefit, since the orchestrator and the tools already run
+# in the same container. Revisit only if the orchestrator and the attack
+# tools ever need to live in separate hosts/containers.)
+WORKDIR /opt/aegis
+COPY pyproject.toml uv.lock README.md .python-version ./
+COPY src ./src
+RUN pip install --no-cache-dir --break-system-packages --retries 10 -e .
 
 # ---- Wordlist for gobuster content discovery (Step 6) -----------------------
 # gobuster needs a wordlist. Install `dirb` (ships common.txt), then symlink it
@@ -74,17 +89,22 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && ln -sf "$CW" /usr/share/wordlists/dirb/common.txt \
     && test -f /usr/share/wordlists/dirb/common.txt
 
-# ---- Least privilege: run the daemon and all tools as a NON-ROOT user -------
+# ---- Least privilege: run the engagement and all tools as a NON-ROOT user ---
 # So a powerful tool that gets abused cannot act with root authority. Tools
 # that normally prefer root (e.g. nmap SYN scan) fall back to unprivileged
 # modes (TCP connect), which is enough for web-application testing.
 RUN useradd --create-home --shell /bin/bash redteam \
-    && mkdir -p /workspace \
-    && chown -R redteam:redteam /workspace
+    && mkdir -p /workspace /opt/aegis/plan /opt/aegis/runs /opt/aegis/reports \
+    && chown -R redteam:redteam /workspace /opt/aegis
 
-WORKDIR /workspace
-EXPOSE 9999
+WORKDIR /opt/aegis
 USER redteam
-# The sandbox now runs the exec daemon instead of sleeping.
-# Agents call http://sandbox:9999/execute  (they must join sandbox-net).
-CMD ["uvicorn", "exec_server:app", "--app-dir", "/opt", "--host", "0.0.0.0", "--port", "9999"]
+# The image stays up idle by default (`docker compose up` just starts the
+# lab); the engagement itself is triggered explicitly once the lab is
+# confirmed isolated, e.g.:
+#   docker compose run --rm sandbox python3 -m graduation_project.main
+# (see README.md "Running the Lab"). Mount ./plan, ./runs, ./reports onto
+# /opt/aegis/{plan,runs,reports} (docker-compose.yml already does this) so
+# main.py's RoE read and its sqlite/Markdown writes land on the host and
+# survive the container exiting.
+CMD ["sleep", "infinity"]
