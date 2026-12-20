@@ -2,7 +2,7 @@
 
 **CEAI · SUE · Class of '27 Graduation Project** — prepared by a 3‑person squad.
 **Supervisors:** Dr. Hesham Hamed Amin · EmadelDin Abbas Mazied
-**Reference project:** [Decepticon](https://github.com/PurpleAILAB/Decepticon)
+**Reference project:** [Decepticon](https://github.com/BitterSecurity/Decepticon) (Apache-2.0; formerly published under PurpleAILAB)
 
 AEGIS is an AI‑driven, multi‑agent framework that performs **web‑application
 red‑teaming** inside a closed, isolated Docker lab. A deterministic orchestrator
@@ -52,9 +52,9 @@ Engagement.
 | # | Agent | Phase | Status |
 |---|-------|-------|--------|
 | 1 | **Recon** | RECON / ENUMERATE | ✅ built — nmap, nikto, gobuster, header_check |
-| 2 | **Exploit** | EXPLOIT | ✅ built — SQLi, LFI, brute force, reflected XSS |
+| 2 | **Exploit** | EXPLOIT | ✅ built — 12 non-destructive DVWA checks: SQLi, blind SQLi, command injection, LFI, brute force, reflected / stored / DOM XSS, CSRF, file upload, weak session IDs, CSP bypass |
 | 3 | **Verifier** | VERIFY | ✅ built — independent reproduction + negative control |
-| 4 | **Reporter** | REPORT | ⏳ pending (scaffold) — report content ready (`report_schema.py`, `attack_map.py`) |
+| 4 | **Reporter** | REPORT | ✅ built — turns CONFIRMED findings only into the Step-9 report (`report_schema.py`), with MITRE ATT&CK mapping (`attack_map.py`), severity and remediation |
 
 ---
 
@@ -155,8 +155,9 @@ DVWA is reachable for inspection at `http://localhost:8080/`
 
 ## Project Status
 
-**Done:** isolated lab + tooling, Recon / Exploit / Verifier agents, exploit tool
-wrappers, machine‑enforced RoE, and the full security‑methodology documentation.
+**Done:** isolated lab + tooling, Recon / Exploit / Verifier / Reporter agents
+(all registered in `main.py`), exploit tool wrappers, machine‑enforced RoE, and the
+full security‑methodology documentation.
 
-**Pending (team):** the Reporter agent scaffold and the end‑to‑end assembly
-(agent service in Compose + full `recon → exploit → verify → report` run).
+**Pending (team):** the end‑to‑end assembly (agent service in Compose + full
+`recon → exploit → verify → report` run inside the lab).
