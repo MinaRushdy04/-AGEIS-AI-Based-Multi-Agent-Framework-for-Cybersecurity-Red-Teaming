@@ -37,6 +37,7 @@ Engagement.
 |---------|------|-------|
 | **sandbox** | Kali attacker container (runs the tools + Exec API) | attacker |
 | **dvwa** | Damn Vulnerable Web Application — the target | **in scope** |
+| **app** | The AEGIS agents (started on demand) | attacker |
 | **metasploitable2** | Reserve target | **out of scope** (not authorized) |
 | **bridge / infra** | Network / management‑plane placeholders | out of scope |
 
@@ -54,7 +55,7 @@ Engagement.
 | 1 | **Recon** | RECON / ENUMERATE | ✅ built — nmap, nikto, gobuster, header_check |
 | 2 | **Exploit** | EXPLOIT | ✅ built — SQLi, LFI, brute force, reflected XSS |
 | 3 | **Verifier** | VERIFY | ✅ built — independent reproduction + negative control |
-| 4 | **Reporter** | REPORT | ⏳ pending (scaffold) — report content ready (`report_schema.py`, `attack_map.py`) |
+| 4 | **Reporter** | REPORT | ✅ built — Markdown report from CONFIRMED findings only |
 
 ---
 
@@ -129,6 +130,9 @@ Findings are confirmed, not assumed (`VERIFICATION_METHODOLOGY.md`):
 # 1) Build and start the isolated environment
 docker compose up -d --build
 
+# 1b) Run one full engagement; the report is saved in reports/
+docker compose run --rm --build app
+
 # 2) Confirm the sandbox is isolated (expect PASS=7, FAIL=0)
 docker compose cp sandbox_escape_test.sh sandbox:/tmp/sandbox_escape_test.sh
 docker compose exec sandbox bash /tmp/sandbox_escape_test.sh
@@ -136,6 +140,12 @@ docker compose exec sandbox bash /tmp/sandbox_escape_test.sh
 # 3) Run the test suite (no API key or lab needed)
 uv run pytest -q
 ```
+
+The `app` container prepares DVWA's database if needed, then runs the agents.
+Every tool command goes to the sandbox's Exec API (`core/sandbox.py`), where the
+whitelist and `plan/roe.json` are enforced. The app container has internet access
+for the LLM API; the sandbox stays air-gapped. To require a password on the Exec
+API, set `SANDBOX_TOKEN` in `.env`.
 
 **LLM settings:** copy `env.example` to `.env` and set `GEMINI_API_KEY`.
 `GEMINI_MODEL` is optional (default `gemini-3.6-flash`); change it there if
@@ -163,5 +173,6 @@ DVWA is reachable for inspection at `http://localhost:8080/`
 **Done:** isolated lab + tooling, Recon / Exploit / Verifier agents, exploit tool
 wrappers, machine‑enforced RoE, and the full security‑methodology documentation.
 
-**Pending (team):** the Reporter agent scaffold and the end‑to‑end assembly
-(agent service in Compose + full `recon → exploit → verify → report` run).
+The full `recon → exploit → verify → report` pipeline runs from Compose.
+
+**Next:** LLM-driven Recon and Exploit agents, dynamic planning, and evaluation.
