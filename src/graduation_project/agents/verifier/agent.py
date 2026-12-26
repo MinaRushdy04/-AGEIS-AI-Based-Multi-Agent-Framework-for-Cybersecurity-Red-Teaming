@@ -92,6 +92,9 @@ class VerifierAgent:
                         title=f"Verified: {finding.title}",
                         detail=reason,
                         severity=finding.severity,
+                        # Independently reproduced: this opens the OPPLAN
+                        # verification gate for the target (see Engagement.gate).
+                        verified=True,
                         data={
                             "source_finding": finding.title,
                             "payload": finding.data.get("payload"),
