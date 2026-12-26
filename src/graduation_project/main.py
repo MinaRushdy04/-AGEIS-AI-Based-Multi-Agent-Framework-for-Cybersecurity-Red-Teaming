@@ -33,6 +33,7 @@ from graduation_project.core.orchestrator import Budget, Orchestrator
 from graduation_project.core.roe import RulesOfEngagement
 from graduation_project.core.store import Store
 from graduation_project.llm import LLMClient
+from graduation_project import config
 
 TARGET = "http://dvwa"
 ROE_FILE = Path(__file__).resolve().parents[2] / "plan" / "roe.json"
@@ -62,6 +63,8 @@ def main():
 
     exploit = build_exploit_agent(llm)
     print(f"Exploit: {type(exploit).__name__}")
+    planner_on = config.PLANNER == "llm" and llm.enabled
+    print(f"Planner: {'llm (dynamic objectives)' if planner_on else 'off (static plan)'}")
     orch.register_agent(ReconAgent(llm))
     orch.register_agent(exploit)
     orch.register_agent(VerifierAgent())
