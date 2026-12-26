@@ -127,6 +127,42 @@ class Orchestrator:
         except Exception as exc:  # isolate agent crashes from the engine
             result = AgentResult(Outcome.ERROR, f"Agent raised: {exc!r}")
         self._record(obj, result)
+        self._append_followups(agent, obj, result)
+
+    def _append_followups(
+        self, agent: Agent, obj: Objective, result: AgentResult
+    ) -> None:
+        """Let an agent extend the plan at runtime (OPPLAN is a live graph).
+
+        If an agent implements ``followups(task, result) -> list[Objective]``,
+        the returned objectives are added to the engagement and scheduled by
+        ``next_pending`` once their dependencies (and any gate) are satisfied.
+        Optional and isolated: a missing or misbehaving hook never derails the
+        run. Recon uses this to append targeted exploit objectives it discovers.
+        """
+        hook = getattr(agent, "followups", None)
+        if not callable(hook):
+            return
+        try:
+            extra = hook(obj, result)
+        except Exception as exc:  # a planning hook must never crash the engine
+            self.store.log_event(
+                "followups_error", objective_id=obj.id, detail=repr(exc)
+            )
+            return
+        if not isinstance(extra, (list, tuple)):
+            return
+        for new_obj in extra:
+            if not isinstance(new_obj, Objective):
+                continue
+            added = self.engagement.add_objective(new_obj)
+            self.store.log_event(
+                "objective_appended",
+                objective_id=added.id,
+                parent_id=obj.id,
+                agent=added.agent_type,
+                phase=added.phase.name,
+            )
 
     def _build_task(self, obj: Objective) -> Task:
         # Attach only the findings relevant to this target — selective context.
@@ -145,6 +181,12 @@ class Orchestrator:
         self.store.record_result(obj.id, obj.attempts, result)
         obj.outcome = result.outcome
         obj.result_summary = result.summary
+
+        # Open the OPPLAN verification gate for any target an agent has
+        # independently confirmed (e.g. the Verifier reproducing a finding).
+        for finding in result.findings:
+            if finding.verified:
+                self.engagement.mark_verified(finding.target)
 
         # Retry policy: transient outcomes requeue until the budget is spent.
         if (
@@ -175,6 +217,9 @@ class Orchestrator:
         )
         if status == "accepted":
             self.engagement.flag = candidate
+            # A flag accepted by the trusted evaluator is itself an independent
+            # verification of this target, so it opens the gate for the report.
+            self.engagement.mark_verified(obj.target)
             self._skip_to_report()
 
     def _skip_to_report(self) -> None:

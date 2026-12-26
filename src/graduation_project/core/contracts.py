@@ -25,6 +25,10 @@ class Finding:
     detail: str
     severity: str = "info"
     data: dict[str, Any] = field(default_factory=dict)
+    # True only when this finding has been independently confirmed (e.g. by the
+    # Verifier reproducing it, or a flag accepted by the trusted evaluator).
+    # The OPPLAN verification gate (`Objective.requires_verified`) reads this.
+    verified: bool = False
 
 
 @dataclass
