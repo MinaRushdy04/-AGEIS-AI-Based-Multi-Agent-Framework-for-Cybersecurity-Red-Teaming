@@ -36,6 +36,9 @@ exploitation detail.
 
 from __future__ import annotations
 
+import logging
+
+from graduation_project import skills
 from graduation_project.core.contracts import AgentResult, Finding, Task
 from graduation_project.core.outcomes import Outcome
 from graduation_project.core.report_schema import (
@@ -47,6 +50,9 @@ from graduation_project.core.report_schema import (
     validate_finding,
 )
 from graduation_project.core.roe import RoEViolation
+from graduation_project.llm import LLMClient, LLMUnavailable
+
+log = logging.getLogger(__name__)
 
 # Keyed by the Exploit agent's `data["source"]` tag — lines up exactly with
 # _probe_url()/resend_payload() in agents/exploit/agent.py and with
@@ -135,6 +141,40 @@ _VULN_INFO["sqli_blind"] = {
     "impact_clause": "allows unauthorized database access, extractable one bit at a time via response timing",
 }
 
+# Exploit `data["source"]` tag -> the attack-skills class name (skills.py).
+# Lets the Reporter fall back to the per-class skill playbook (name, CWE,
+# plain-language summary, remediation) for every technique that has no
+# hand-written _VULN_INFO entry above — so confirmed command-injection, CSRF,
+# stored XSS, file upload, weak session, CSP and DOM-XSS findings get a real
+# writeup instead of the generic one.
+_SOURCE_TO_SKILL = {
+    "sqli": "injection", "sqlmap": "injection", "sqli_blind": "sqli_blind",
+    "lfi": "file_access", "xss": "client_side",
+    "brute": "authentication", "hydra": "authentication",
+    "cmdi": "command_injection", "weak_session": "weak_session", "csp": "csp",
+    "xss_stored": "xss_stored", "file_upload": "file_upload",
+    "xss_dom": "xss_dom", "csrf": "csrf",
+}
+
+
+def _info_for(source: str) -> dict:
+    """Vulnerability writeup for an exploit `source` tag: the hand-written
+    entry if there is one, else the per-class skill playbook, else generic."""
+    if source in _VULN_INFO:
+        return _VULN_INFO[source]
+    skill = skills.load_skill(_SOURCE_TO_SKILL.get(source, ""))
+    if skill is not None:
+        remediation = skill.section("Remediation") or _GENERIC_VULN_INFO["remediation"]
+        return {
+            "name": skill.title,
+            "impact_clause": "",  # the skill summary carries the plain risk instead
+            "cwe": skill.cwe,
+            "plain_risk": skill.summary or _GENERIC_VULN_INFO["plain_risk"],
+            "remediation": remediation,
+        }
+    return _GENERIC_VULN_INFO
+
+
 _GENERIC_VULN_INFO = {
     "name": "Confirmed Vulnerability",
     "impact_clause": "allows unauthorized behavior confirmed by independent reproduction",
@@ -170,14 +210,19 @@ _REMEDIATION_PRIORITY = {
 class ReporterAgent:
     agent_type = "reporter"
 
-    def __init__(self) -> None:
+    def __init__(self, llm: "LLMClient | None" = None) -> None:
         # Reset per instance (and see `run`, which resets per call too) so
         # validation warnings from one run/target never leak into another's
         # report — the orchestrator can call `run` more than once.
         self._last_issues: dict[str, list[str]] = {}
+        # Optional: the LLM writes the executive summary (a writing task, so a
+        # stock model performs it). The findings themselves, their verdicts and
+        # remediation stay deterministic — the LLM never decides what is real.
+        self._llm = llm
 
     def run(self, task: Task) -> AgentResult:
         self._last_issues = {}
+        self._llm_notes: dict[str, str] = {}
         if task.roe is not None:
             try:
                 task.roe.enforce(task.target)
@@ -205,7 +250,8 @@ class ReporterAgent:
             for i, vf in enumerate(confirmed, start=1)
         ]
 
-        report_markdown = self._render_markdown(task.target, report_findings)
+        summary_text = self._executive_summary(report_findings)
+        report_markdown = self._render_markdown(task.target, report_findings, summary_text)
         top_severity = max(
             (rf.severity for rf in report_findings),
             key=lambda s: _SEVERITY_RANK[s],
@@ -245,7 +291,7 @@ class ReporterAgent:
         self, index: int, verifier_finding: Finding, exploit_finding: Finding | None, target: str
     ) -> ReportFinding:
         source = (exploit_finding.data.get("source") if exploit_finding else None) or ""
-        info = _VULN_INFO.get(source, _GENERIC_VULN_INFO)
+        info = _info_for(source)
 
         parameter = exploit_finding.data.get("parameter") if exploit_finding else None
         endpoint = (exploit_finding.data.get("endpoint") if exploit_finding else None) or target
@@ -305,9 +351,11 @@ class ReporterAgent:
             "(see Evidence) — independently reproduced by the Verifier agent."
         )
 
+        clause = info.get("impact_clause") or ""
+        title = f"{info['name']} in {endpoint}" + (f" {clause}" if clause else "")
         rf = ReportFinding(
             id=f"FIND-{index:03d}",
-            title=f"{info['name']} in {endpoint} {info['impact_clause']}",
+            title=title,
             severity=severity,
             affected_target=target,
             description=verifier_finding.data.get("reason") or verifier_finding.detail or "",
@@ -324,6 +372,10 @@ class ReporterAgent:
             remediation_priority=_REMEDIATION_PRIORITY[severity],
             agent=f"exploit/{source or 'unknown'}+verifier",
         )
+
+        note = verifier_finding.data.get("llm_explanation")
+        if note:
+            self._llm_notes[rf.id] = note
 
         issues = validate_finding(rf)
         if issues:
@@ -353,19 +405,55 @@ class ReporterAgent:
 
     # -- rendering the full report ------------------------------------------
 
-    def _render_markdown(self, target: str, findings: list[ReportFinding]) -> str:
+    def _default_summary(self, findings: list[ReportFinding]) -> str:
+        return (
+            f"This engagement found **{len(findings)}** confirmed "
+            f"vulnerabilit{'y' if len(findings) == 1 else 'ies'} in the "
+            "tested application. Each one below was independently "
+            "re-tested (not just reported once) before being included "
+            "here, so these are not false positives from a single scan."
+        )
+
+    def _executive_summary(self, findings: list[ReportFinding]) -> str:
+        """The executive summary paragraph. Written by the LLM when one is
+        available; otherwise the deterministic template. The LLM only phrases
+        a summary of findings the deterministic pipeline already confirmed — it
+        never adds, drops, or re-judges a finding."""
+        default = self._default_summary(findings)
+        if self._llm is None or not self._llm.enabled:
+            return default
+
+        catalogue = "\n".join(
+            f"- {rf.severity.value}: {rf.title} — {rf.impact}" for rf in findings
+        )
+        prompt = (
+            "You are writing the executive summary of an authorized penetration "
+            "test report for a mixed technical and non-technical audience. Using "
+            "ONLY the confirmed findings below, write 3-5 sentences: how many "
+            "issues were confirmed, the overall risk, the most serious themes, "
+            "and that each was independently re-tested. Do not invent findings "
+            "or numbers. Plain, factual prose — no markdown headings.\n\n"
+            f"Confirmed findings ({len(findings)}):\n{catalogue}"
+        )
+        try:
+            text = self._llm.ask(
+                prompt, str, agent="reporter", purpose="executive_summary"
+            )
+        except LLMUnavailable as exc:
+            log.warning("Reporter using the template summary (LLM unavailable): %s", exc)
+            return default
+        text = (text or "").strip()
+        return text or default
+
+    def _render_markdown(
+        self, target: str, findings: list[ReportFinding], summary_text: str | None = None
+    ) -> str:
         lines = [
             f"# Penetration Test Report — {target}",
             "",
             "## Executive Summary",
             "",
-            (
-                f"This engagement found **{len(findings)}** confirmed "
-                f"vulnerabilit{'y' if len(findings) == 1 else 'ies'} in the "
-                "tested application. Each one below was independently "
-                "re-tested (not just reported once) before being included "
-                "here, so these are not false positives from a single scan."
-            ),
+            summary_text or self._default_summary(findings),
             "",
             "| # | Vulnerability | Severity | Confidence |",
             "|---|---|---|---|",
@@ -384,6 +472,11 @@ class ReporterAgent:
                 "",
                 f"**In plain terms:** {rf.impact}",
                 "",
+            ]
+            note = self._llm_notes.get(rf.id)
+            if note:
+                lines += [f"**Why it matters:** {note}", ""]
+            lines += [
                 "**Technical detail:**",
                 f"- Severity: {rf.severity.value.title()} (confidence: {rf.confidence.value}, "
                 f"verified via: {', '.join(rf.verified_methods)})",

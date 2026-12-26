@@ -164,8 +164,17 @@ them). The LLM exploit agent loads **only** the one skill for the class a
 focused objective targets — how to test it non-destructively, how to confirm
 it, DVWA notes, CWE and remediation — so the model gets relevant guidance
 without a huge prompt. The planner is shown just the one-line summaries, and
-the Reporter can reuse a skill's header. Adding a class is a new `skills/*.md`
+the Reporter reuses a skill's header. Adding a class is a new `skills/*.md`
 plus its entry in `ATTACK_CATEGORIES`.
+
+With a key, the **Reporter** has the LLM write the executive summary and the
+**Verifier** add a one-line plain-language note to each confirmed finding
+(rendered as "Why it matters"). Both degrade to the deterministic report if the
+LLM is unavailable. The verdict itself is never the LLM's: a finding is
+CONFIRMED only by the Verifier's own reproduction, and every finding's name,
+CWE and remediation come from the hand-written entries or the skills library —
+so confirmed command injection, CSRF, stored XSS, file upload, weak session,
+CSP and DOM-XSS now get a real writeup instead of a generic one.
 
 Set `AEGIS_PLANNER=llm` to turn on the dynamic planner (`llm/planner.py`):
 after recon, the LLM turns the findings into a prioritised shortlist of focused
@@ -205,4 +214,4 @@ wrappers, machine‑enforced RoE, and the full security‑methodology documentat
 
 The full `recon → exploit → verify → report` pipeline runs from Compose.
 
-**Next:** LLM in the Verifier/Reporter, attack-skills files, and evaluation.
+**Next:** evaluation (DVWA at higher security levels, then a benchmark subset).

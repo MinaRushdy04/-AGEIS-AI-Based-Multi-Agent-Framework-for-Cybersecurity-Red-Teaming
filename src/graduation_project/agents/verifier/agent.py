@@ -47,12 +47,26 @@ Expected shape of an Exploit Finding for this Verifier to work with
 
 from __future__ import annotations
 
+import logging
 import re
 import time
+
+from pydantic import BaseModel
 
 from graduation_project.core.contracts import AgentResult, Finding, Task
 from graduation_project.core.outcomes import Outcome
 from graduation_project.core.roe import RoEViolation
+from graduation_project.llm import LLMClient, LLMUnavailable
+
+log = logging.getLogger(__name__)
+
+
+class _VerificationNote(BaseModel):
+    """One plain-language note the LLM writes about an already-confirmed
+    finding. Advisory only — it never changes the verdict."""
+
+    title: str
+    note: str
 
 
 class ReproductionUnavailable(Exception):
@@ -62,6 +76,13 @@ class ReproductionUnavailable(Exception):
 
 class VerifierAgent:
     agent_type = "verifier"
+
+    def __init__(self, llm: LLMClient | None = None) -> None:
+        # Optional: the LLM writes a plain-language note explaining WHY the
+        # reproduced evidence confirms each finding. The CONFIRMED/REJECTED
+        # verdict stays 100% evidence-based (reproduction + matching below);
+        # the note is advisory and never flips a verdict.
+        self._llm = llm
 
     def run(self, task: Task) -> AgentResult:
         if task.roe is not None:
@@ -113,6 +134,7 @@ class VerifierAgent:
                 + "; ".join(verdicts),
             )
 
+        self._add_llm_notes(confirmed)
         flag = self._extract_flag(confirmed, exploit_findings)
         return AgentResult(
             Outcome.SOLVED,
@@ -121,6 +143,41 @@ class VerifierAgent:
             findings=confirmed,
             flag=flag,
         )
+
+    # -- advisory LLM notes (never change a verdict) ---------------------------
+
+    def _add_llm_notes(self, confirmed: list[Finding]) -> None:
+        """Attach a plain-language `llm_explanation` to each confirmed finding,
+        in ONE batched call. Advisory: the findings are already CONFIRMED by
+        reproduction; this only explains them for the report. Any failure
+        leaves the findings untouched."""
+        if self._llm is None or not self._llm.enabled or not confirmed:
+            return
+        catalogue = "\n".join(
+            f"- {f.data.get('source_finding', f.title)}: verified because {f.detail}"
+            for f in confirmed
+        )
+        prompt = (
+            "These web-application findings were each independently reproduced "
+            "and CONFIRMED in an authorized test. For each, write ONE short, "
+            "plain-language sentence explaining what the confirmed weakness lets "
+            "an attacker do and why it matters. Do not change any verdict or add "
+            "findings. Return one note per finding, echoing its title.\n\n"
+            f"{catalogue}"
+        )
+        try:
+            notes = self._llm.ask(
+                prompt, list[_VerificationNote], agent="verifier", purpose="verify_note"
+            )
+        except LLMUnavailable as exc:
+            log.warning("Verifier skipping LLM notes (unavailable): %s", exc)
+            return
+        by_title = {n.title.strip(): n.note.strip() for n in notes if n.note.strip()}
+        for f in confirmed:
+            key = f.data.get("source_finding", f.title)
+            note = by_title.get(key) or by_title.get(f.title)
+            if note:
+                f.data["llm_explanation"] = note
 
     # -- step 1: reproduction (STUB — see module docstring) ---------------------
 
