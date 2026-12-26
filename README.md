@@ -159,6 +159,14 @@ needs a key; without one the run falls back to the deterministic agent. Tool
 output is framed as untrusted, and every tool still goes through the sandbox,
 so `plan/roe.json` bounds it.
 
+Each vulnerability class has a short playbook under `skills/` (`skills.py` loads
+them). The LLM exploit agent loads **only** the one skill for the class a
+focused objective targets — how to test it non-destructively, how to confirm
+it, DVWA notes, CWE and remediation — so the model gets relevant guidance
+without a huge prompt. The planner is shown just the one-line summaries, and
+the Reporter can reuse a skill's header. Adding a class is a new `skills/*.md`
+plus its entry in `ATTACK_CATEGORIES`.
+
 Set `AEGIS_PLANNER=llm` to turn on the dynamic planner (`llm/planner.py`):
 after recon, the LLM turns the findings into a prioritised shortlist of focused
 exploit objectives, which the Recon agent appends to the live plan through the
