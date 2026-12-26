@@ -8,26 +8,21 @@ are parsed with an explicit regex:
     /admin                (Status: 301) [Size: 312] [--> /admin/]
 
 The caller is responsible for scope enforcement before this is invoked.
-A wordlist is required; the default is Kali's dirb common list. If gobuster
-or the wordlist is missing, ToolUnavailable is raised (retryable/skippable by
-the agent, exactly like the other tools).
+A wordlist is required; the default is Kali's dirb common list. If gobuster is
+missing, ToolUnavailable is raised; if the wordlist is missing, gobuster's own
+error is raised as a RuntimeError. The agent skips the step in both cases.
 """
 
 from __future__ import annotations
 
 import re
-import shutil
-import subprocess
 from dataclasses import dataclass
-from pathlib import Path
+
+from graduation_project.core.sandbox import ToolUnavailable, run_tool
 
 # Default wordlist shipped by the Kali `dirb` package. Override per call if the
 # sandbox image stages a different list (e.g. seclists).
 DEFAULT_WORDLIST = "/usr/share/wordlists/dirb/common.txt"
-
-
-class ToolUnavailable(Exception):
-    """Raised when the required CLI tool (or its wordlist) is not installed."""
 
 
 @dataclass
@@ -54,11 +49,6 @@ def run_gobuster_scan(
     `target_url` must include the scheme (e.g. http://dvwa/). Scope is the
     caller's responsibility.
     """
-    if shutil.which("gobuster") is None:
-        raise ToolUnavailable("gobuster is not installed on this host")
-    if not Path(wordlist).is_file():
-        raise ToolUnavailable(f"wordlist not found: {wordlist}")
-
     cmd = [
         "gobuster", "dir",
         "-u", target_url,
@@ -67,12 +57,7 @@ def run_gobuster_scan(
         "-t", "20",      # concurrency
         "--no-error",    # don't print per-request errors to stdout
     ]
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, check=False
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"gobuster timed out after {timeout}s") from exc
+    proc = run_tool(cmd, timeout=timeout)
 
     # gobuster exits non-zero on some soft conditions but still prints results;
     # only treat "no output at all" as a hard failure.

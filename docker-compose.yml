@@ -18,8 +18,43 @@ services:
     volumes:
       # read-only machine RoE so the Exec API can enforce scope (plan/roe.json)
       - ./plan:/opt/plan:ro
+    environment:
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9999/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     networks:
       - sandbox-net
+
+  # The AEGIS agents. Not started by `docker compose up`; run one engagement with
+  #   docker compose run --rm --build app
+  # The container needs the internet for the LLM API, so it also joins
+  # management-net, but every tool command is sent to the air-gapped sandbox.
+  app:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    profiles: ["engagement"]
+    depends_on:
+      sandbox:
+        condition: service_healthy
+      dvwa:
+        condition: service_started
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SANDBOX_URL: http://sandbox:9999
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+    volumes:
+      - ./plan:/app/plan:ro
+      - ./runs:/app/runs
+      - ./reports:/app/reports
+    networks:
+      - sandbox-net
+      - management-net
 
   infra:
     image: nginx

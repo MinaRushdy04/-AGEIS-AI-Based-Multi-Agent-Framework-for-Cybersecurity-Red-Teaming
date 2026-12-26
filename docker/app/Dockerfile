@@ -21,5 +21,6 @@ RUN uv sync --frozen
 
 ENV PATH="/app/.venv/bin:$PATH"
 
-CMD ["python", "-m", "graduation_project.main"]
+# Make sure DVWA has a database, then run the engagement
+CMD ["sh", "-c", "python -m graduation_project.lab_setup && exec python -m graduation_project.main"]
 

@@ -32,11 +32,12 @@ import re
 import shlex
 import socket
 import subprocess
+import tempfile
 import time
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # ── Config (all via env, with sensible defaults) ────────────────────────────
 DEFAULT_TIMEOUT = int(os.environ.get("SANDBOX_DEFAULT_TIMEOUT", "120"))
@@ -168,15 +169,33 @@ app = FastAPI(title="Lab sandbox exec API", summary="Decepticon-compatible /exec
 
 
 # ── Wire models (mirror Decepticon's ExecuteRequest / ExecuteResponseModel) ──
+# `command`/`timeout` and `output`/`exit_code`/`truncated` are Decepticon's
+# fields; the rest are AEGIS additions with defaults, so old callers still work.
+FileName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$")]
+
+
 class ExecuteRequest(BaseModel):
     command: str
     timeout: int | None = None
+    files: dict[FileName, str] = {}   # written to the working dir before the run
+    collect: list[FileName] = []      # read back from the working dir afterwards
 
 
 class ExecuteResponse(BaseModel):
-    output: str
+    output: str                       # stdout followed by stderr
     exit_code: int | None = None
     truncated: bool = False
+    stdout: str = ""
+    stderr: str = ""
+    timed_out: bool = False
+    not_found: bool = False           # whitelisted, but not installed here
+    files: dict[str, str] = {}
+
+
+def _text(data: bytes | None) -> tuple[str, bool]:
+    """(decoded text capped at MAX_OUTPUT_BYTES, was it cut)."""
+    raw = data or b""
+    return raw[:MAX_OUTPUT_BYTES].decode("utf-8", "replace"), len(raw) > MAX_OUTPUT_BYTES
 
 
 # ── Optional bearer-token auth ──────────────────────────────────────────────
@@ -218,7 +237,10 @@ def execute(req: ExecuteRequest, _: Annotated[None, Depends(auth)]) -> ExecuteRe
 
     # RoE guard rail: scope + destructive-pattern + forbidden-destination checks
     # from plan/roe.json. Runs at the execution chokepoint, after the whitelist.
-    roe_reason = _roe_reject_reason(req.command)
+    # Input files are checked too: tools can read targets from a file.
+    roe_reason = next(
+        filter(None, map(_roe_reject_reason, [req.command, *req.files.values()])), None
+    )
     if roe_reason:
         log.warning("REJECTED (RoE): %s | %s", roe_reason, req.command)
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"blocked by RoE: {roe_reason}")
@@ -226,25 +248,41 @@ def execute(req: ExecuteRequest, _: Annotated[None, Depends(auth)]) -> ExecuteRe
     timeout = req.timeout or DEFAULT_TIMEOUT
     log.info("EXEC: %s  (timeout=%ss)", req.command, timeout)
     start = time.time()
-    try:
-        proc = subprocess.run(
-            argv,                       # run the parsed argv directly — NO shell
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            cwd=WORKSPACE if os.path.isdir(WORKSPACE) else None,
-        )
-        output = (proc.stdout or "") + (proc.stderr or "")
-        exit_code = proc.returncode
-    except subprocess.TimeoutExpired as e:
-        output = (e.stdout or "") + (e.stderr or "") + f"\n[TIMEOUT after {timeout}s]"
-        exit_code = None
+    exit_code, timed_out, not_found = None, False, False
+    collected: dict[str, str] = {}
+    # Each command gets its own throwaway directory, so runs can't see or
+    # overwrite each other's files.
+    root = WORKSPACE if os.path.isdir(WORKSPACE) else None
+    with tempfile.TemporaryDirectory(prefix="exec-", dir=root) as cwd:
+        for name, content in req.files.items():
+            with open(os.path.join(cwd, name), "w", encoding="utf-8") as fh:
+                fh.write(content)
+        try:
+            # run the parsed argv directly, with NO shell
+            proc = subprocess.run(argv, capture_output=True, timeout=timeout, cwd=cwd)
+            out, err, exit_code = proc.stdout, proc.stderr, proc.returncode
+        except subprocess.TimeoutExpired as e:
+            out, err, timed_out = e.stdout, e.stderr, True
+        except FileNotFoundError:
+            out, err, not_found = b"", f"{binary}: not installed".encode(), True
+        truncated = False
+        for name in req.collect:
+            path = os.path.join(cwd, name)
+            if os.path.isfile(path) and not os.path.islink(path):
+                with open(path, "rb") as fh:
+                    collected[name], cut = _text(fh.read(MAX_OUTPUT_BYTES + 1))
+                truncated = truncated or cut
 
-    truncated = False
-    raw = output.encode("utf-8", "ignore")
-    if len(raw) > MAX_OUTPUT_BYTES:
-        output = raw[:MAX_OUTPUT_BYTES].decode("utf-8", "ignore")
-        truncated = True
+    stdout, cut_out = _text(out)
+    stderr, cut_err = _text(err)
+    output, cut_all = _text((out or b"") + (err or b""))
+    if timed_out:
+        output += f"\n[TIMEOUT after {timeout}s]"
+    truncated = truncated or cut_out or cut_err or cut_all
 
     log.info("DONE: exit=%s duration=%.2fs truncated=%s", exit_code, time.time() - start, truncated)
-    return ExecuteResponse(output=output, exit_code=exit_code, truncated=truncated)
+    return ExecuteResponse(
+        output=output, exit_code=exit_code, truncated=truncated,
+        stdout=stdout, stderr=stderr, timed_out=timed_out, not_found=not_found,
+        files=collected,
+    )
