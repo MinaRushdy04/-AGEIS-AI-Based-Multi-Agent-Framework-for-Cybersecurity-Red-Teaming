@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from graduation_project.agents.exploit import ExploitAgent
+from graduation_project.agents.exploit import build_exploit_agent
 from graduation_project.agents.recon import ReconAgent
 from graduation_project.agents.reporter import ReporterAgent
 from graduation_project.agents.verifier import VerifierAgent
@@ -60,8 +60,10 @@ def main():
         engagement, roe, store, Budget(), flag_evaluator=accept_any_nonempty_flag
     )
 
+    exploit = build_exploit_agent(llm)
+    print(f"Exploit: {type(exploit).__name__}")
     orch.register_agent(ReconAgent(llm))
-    orch.register_agent(ExploitAgent())
+    orch.register_agent(exploit)
     orch.register_agent(VerifierAgent())
     orch.register_agent(ReporterAgent())
 

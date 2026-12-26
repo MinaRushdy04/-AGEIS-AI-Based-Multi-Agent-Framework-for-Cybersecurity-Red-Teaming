@@ -53,7 +53,7 @@ Engagement.
 | # | Agent | Phase | Status |
 |---|-------|-------|--------|
 | 1 | **Recon** | RECON / ENUMERATE | ✅ built — nmap, nikto, gobuster, header_check |
-| 2 | **Exploit** | EXPLOIT | ✅ built — SQLi, LFI, brute force, reflected XSS |
+| 2 | **Exploit** | EXPLOIT | ✅ built — 12 DVWA checks; optional LLM-driven mode for any target |
 | 3 | **Verifier** | VERIFY | ✅ built — independent reproduction + negative control |
 | 4 | **Reporter** | REPORT | ✅ built — Markdown report from CONFIRMED findings only |
 
@@ -151,7 +151,15 @@ API, set `SANDBOX_TOKEN` in `.env`.
 file sets the model, the fallback model, and the call and token limits for one
 engagement. All agents share one client (`llm/client.py`). Without a key, or if
 every model fails, agents log a warning and continue with their deterministic
-tools. Each LLM call is saved with its prompt and reply in the run log:
+tools. Set `AEGIS_EXPLOIT_AGENT=llm` to use the LLM-driven exploit agent
+(`agents/exploit/llm_agent.py`): instead of the fixed DVWA checks, the model is
+given a toolset (`http_get`, `http_post`, `list_forms`, `sqlmap`) and drives
+its own explore-and-test loop, so it also works on targets other than DVWA. It
+needs a key; without one the run falls back to the deterministic agent. Tool
+output is framed as untrusted, and every tool still goes through the sandbox,
+so `plan/roe.json` bounds it.
+
+Each LLM call is saved with its prompt and reply in the run log:
 
 ```bash
 python -c "import sqlite3; [print(r[0]) for r in sqlite3.connect('runs/engagement.sqlite3').execute('select payload from events where kind=?', ['llm_call'])]"
