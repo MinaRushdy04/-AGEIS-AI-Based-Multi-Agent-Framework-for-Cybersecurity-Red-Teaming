@@ -23,6 +23,14 @@ GEMINI_FALLBACK_MODEL = _setting("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
 OPENROUTER_BASE_URL = _setting("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
 
+# Anthropic (Claude Messages API) is the third provider, for teams who already
+# have Claude API credit. A model id that starts with "claude" (e.g.
+# "claude-sonnet-4-5") is routed here. Set the key to any non-empty placeholder
+# when a proxy injects it as the x-api-key header (same pattern as the others).
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+ANTHROPIC_BASE_URL = _setting("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+ANTHROPIC_VERSION = _setting("ANTHROPIC_VERSION", "2023-06-01")
+
 # Limits for one engagement, all agents together.
 LLM_MAX_CALLS = int(_setting("LLM_MAX_CALLS", "100"))
 LLM_MAX_TOKENS = int(_setting("LLM_MAX_TOKENS", "500000"))

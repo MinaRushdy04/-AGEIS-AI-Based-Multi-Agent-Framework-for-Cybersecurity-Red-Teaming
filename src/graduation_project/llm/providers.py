@@ -25,15 +25,23 @@ from pydantic import TypeAdapter
 
 GEMINI = "gemini"
 OPENROUTER = "openrouter"
+ANTHROPIC = "anthropic"
 
 GEMINI_TIMEOUT_MS = 30_000
 GEMINI_ATTEMPTS = 3  # first try + retries on rate limits / server errors
 OPENROUTER_TIMEOUT_S = 90
+ANTHROPIC_TIMEOUT_S = 90
+ANTHROPIC_MAX_TOKENS = 2048
 
 
 def route(model: str) -> str:
-    """Pick the provider for a model id. OpenRouter ids are "vendor/model"
-    (contain "/"); a plain id is a Gemini model."""
+    """Pick the provider for a model id:
+      - "claude..." -> Anthropic (Claude Messages API)
+      - "vendor/model" (contains "/") -> OpenRouter
+      - anything else (e.g. "gemini-3.6-flash") -> Gemini
+    """
+    if model.startswith("claude"):
+        return ANTHROPIC
     return OPENROUTER if "/" in model else GEMINI
 
 
@@ -59,6 +67,11 @@ def generate(
     if provider == OPENROUTER:
         return _generate_openrouter(
             keys["openrouter_key"], keys["openrouter_base"], model, prompt, schema
+        )
+    if provider == ANTHROPIC:
+        return _generate_anthropic(
+            keys["anthropic_key"], keys["anthropic_base"],
+            keys["anthropic_version"], model, prompt, schema,
         )
     return _generate_gemini(keys["gemini_key"], model, prompt, schema)
 
@@ -127,6 +140,47 @@ def _generate_openrouter(
         raise ProviderError(None, f"malformed response: {exc}") from exc
     tokens = (data.get("usage") or {}).get("total_tokens", 0) or 0
     return Generation(_strip_fences(choice), tokens)
+
+
+def _generate_anthropic(
+    api_key: str, base_url: str, version: str, model: str, prompt: str, schema: type
+) -> Generation:
+    schema_json = json.dumps(TypeAdapter(schema).json_schema())
+    body = {
+        "model": model,
+        "max_tokens": ANTHROPIC_MAX_TOKENS,
+        "temperature": 0,
+        "system": "You output one JSON value and nothing else: no prose, no "
+        "explanation, no markdown code fences.",
+        "messages": [
+            {
+                "role": "user",
+                "content": f"{prompt}\n\nReturn only JSON that validates against "
+                f"this JSON Schema:\n{schema_json}",
+            }
+        ],
+    }
+    headers = {
+        "x-api-key": api_key,
+        "anthropic-version": version,
+        "content-type": "application/json",
+    }
+    url = f"{base_url.rstrip('/')}/v1/messages"
+    try:
+        response = requests.post(url, json=body, headers=headers, timeout=ANTHROPIC_TIMEOUT_S)
+    except requests.RequestException as exc:
+        raise ProviderError(None, f"{type(exc).__name__}: {exc}") from exc
+    if response.status_code != 200:
+        raise ProviderError(response.status_code, response.text[:200])
+    try:
+        data = response.json()
+        # content is a list of blocks; concatenate the text blocks.
+        text = "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text")
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ProviderError(None, f"malformed response: {exc}") from exc
+    usage = data.get("usage") or {}
+    tokens = (usage.get("input_tokens", 0) or 0) + (usage.get("output_tokens", 0) or 0)
+    return Generation(_strip_fences(text), tokens)
 
 
 def _strip_fences(text: str) -> str:
