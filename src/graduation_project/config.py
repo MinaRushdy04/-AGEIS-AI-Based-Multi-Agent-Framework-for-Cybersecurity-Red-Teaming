@@ -13,6 +13,16 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = _setting("GEMINI_MODEL", "gemini-3.6-flash")
 GEMINI_FALLBACK_MODEL = _setting("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite")
 
+# OpenRouter (an OpenAI-compatible gateway) is the second provider. It lets a
+# role name a model from any vendor OpenRouter fronts, e.g. a model that
+# performs authorized security testing where Gemini declines. A model id that
+# contains "/" (OpenRouter's "vendor/model" form, e.g. "openai/gpt-4o-mini") is
+# routed here; a plain id (e.g. "gemini-3.6-flash") stays on Gemini. Set the key
+# to any non-empty placeholder when the real key is injected by a proxy as an
+# Authorization header (same pattern as GEMINI_API_KEY in the cloud lab).
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+OPENROUTER_BASE_URL = _setting("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+
 # Limits for one engagement, all agents together.
 LLM_MAX_CALLS = int(_setting("LLM_MAX_CALLS", "100"))
 LLM_MAX_TOKENS = int(_setting("LLM_MAX_TOKENS", "500000"))

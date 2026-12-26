@@ -19,7 +19,7 @@ from graduation_project.agents.recon.llm_planner import suggest_probes
 from graduation_project.core.contracts import Finding, Task
 from graduation_project.core.store import Store
 from graduation_project.llm import LLMClient, LLMUnavailable
-from graduation_project.llm import client as client_module
+from graduation_project.llm import providers as providers_module
 
 
 def reply(text, tokens=10):
@@ -66,7 +66,7 @@ class FakeGemini(unittest.TestCase):
                 "GOOGLE_GEMINI_BASE_URL": f"http://127.0.0.1:{server.server_port}",
                 "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
             }),
-            mock.patch.object(client_module, "REQUEST_ATTEMPTS", 1),  # no retry delays
+            mock.patch.object(providers_module, "GEMINI_ATTEMPTS", 1),  # no retry delays
         ):
             patch.start()
             self.addCleanup(patch.stop)

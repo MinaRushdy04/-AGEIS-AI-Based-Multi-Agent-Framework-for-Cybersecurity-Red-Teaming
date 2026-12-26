@@ -1,6 +1,8 @@
-"""Shared Gemini client for the agents.
+"""Shared LLM client for the agents.
 
-Create one per engagement, so its limits cover every agent together. It adds
+Create one per engagement, so its limits cover every agent together. It talks to
+two providers (Gemini and OpenRouter) through `providers`, choosing one per
+model id, so a role can name a model from either vendor. It adds
 what a single API call doesn't have:
 
   - Fallback: if a model is retired, overloaded, rate-limited, or answers with
@@ -21,18 +23,15 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Any, TypeVar
 
-from google import genai
-from google.genai import errors, types
 from pydantic import TypeAdapter, ValidationError
 
 from graduation_project import config
+from graduation_project.llm import providers
+from graduation_project.llm.providers import ProviderError
 
 log = logging.getLogger(__name__)
 
 T = TypeVar("T")
-
-REQUEST_TIMEOUT_MS = 30_000
-REQUEST_ATTEMPTS = 3  # per model: first try + retries on rate limits / server errors
 
 # HTTP statuses where another model may still work. Anything else (bad key,
 # bad request) would fail the same way on every model.
@@ -52,6 +51,8 @@ class LLMClient:
         max_calls: int,
         max_tokens: int,
         record: Callable[..., None] | None = None,
+        openrouter_key: str = "",
+        openrouter_base: str = "",
     ) -> None:
         self.models = list(dict.fromkeys(m for m in models if m))
         self.max_calls = max_calls
@@ -59,6 +60,8 @@ class LLMClient:
         self.calls = 0
         self.tokens = 0
         self._api_key = api_key
+        self._openrouter_key = openrouter_key
+        self._openrouter_base = openrouter_base
         self._record = record
         self._retired: set[str] = set()
 
@@ -72,15 +75,22 @@ class LLMClient:
             max_calls=config.LLM_MAX_CALLS,
             max_tokens=config.LLM_MAX_TOKENS,
             record=record,
+            openrouter_key=config.OPENROUTER_API_KEY,
+            openrouter_base=config.OPENROUTER_BASE_URL,
         )
+
+    def _key_for(self, provider: str) -> str:
+        return self._openrouter_key if provider == providers.OPENROUTER else self._api_key
 
     @property
     def enabled(self) -> bool:
-        return bool(self._api_key)
+        """True if at least one provider has a key, so an agent should attempt
+        the LLM. A model whose provider has no key is skipped at call time."""
+        return bool(self._api_key or self._openrouter_key)
 
     def describe(self) -> str:
         if not self.enabled:
-            return "OFF (GEMINI_API_KEY is not set)"
+            return "OFF (no GEMINI_API_KEY or OPENROUTER_API_KEY)"
         return " -> ".join(self.models)
 
     def usage(self) -> str:
@@ -136,26 +146,37 @@ class LLMClient:
         self, model: str, prompt: str, schema: type[T], labels: dict[str, Any]
     ) -> tuple[T | None, str | None, bool]:
         """One model, one question -> (answer, failure reason, try another model?)."""
+        provider = providers.route(model)
+        key = self._key_for(provider)
+        if not key:
+            # No key for this model's provider; another model may use one that
+            # is set, so keep going down the list without spending a call.
+            return None, f"no {provider} key configured", True
+
         self.calls += 1
         started = time.monotonic()
         answer, failure, try_next = None, None, True
         text, tokens = "", 0
         try:
-            response = self._generate(model, prompt, schema)
-            if response.usage_metadata:
-                tokens = response.usage_metadata.total_token_count or 0
-            text = response.text or ""
+            generation = providers.generate(
+                provider, model, prompt, schema,
+                keys={
+                    "gemini_key": self._api_key,
+                    "openrouter_key": self._openrouter_key,
+                    "openrouter_base": self._openrouter_base,
+                },
+            )
+            text, tokens = generation.text, generation.tokens
             answer = TypeAdapter(schema).validate_json(text)
-        except errors.APIError as exc:
-            failure = f"HTTP {exc.code} {exc.message}"
-            try_next = exc.code in _TRY_NEXT_MODEL
+        except ProviderError as exc:
+            failure = str(exc)
+            try_next = exc.code is None or exc.code in _TRY_NEXT_MODEL
             if exc.code == 404:
                 self._retired.add(model)
         except ValidationError as exc:
             failure = f"invalid answer: {exc.errors()[0]['msg']}" if text else "empty answer"
         except Exception as exc:
-            # Timeouts and connection errors. Their types depend on which HTTP
-            # library the SDK picks, so they can't be listed here.
+            # Any remaining transport error; its type depends on the HTTP library.
             failure = f"{type(exc).__name__}: {exc}"
 
         self.tokens += tokens
@@ -166,19 +187,3 @@ class LLMClient:
                 prompt=prompt, reply=text,
             )
         return answer, failure, try_next
-
-    def _generate(
-        self, model: str, prompt: str, schema: type
-    ) -> types.GenerateContentResponse:
-        http_options = types.HttpOptions(
-            timeout=REQUEST_TIMEOUT_MS,
-            retry_options=types.HttpRetryOptions(attempts=REQUEST_ATTEMPTS),
-        )
-        with genai.Client(api_key=self._api_key, http_options=http_options) as client:
-            return client.models.generate_content(
-                model=model,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json", response_schema=schema
-                ),
-            )
