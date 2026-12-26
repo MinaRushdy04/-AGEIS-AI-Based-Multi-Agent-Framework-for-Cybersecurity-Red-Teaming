@@ -212,6 +212,18 @@ DVWA is reachable for inspection at `http://localhost:8080/`
 **Done:** isolated lab + tooling, Recon / Exploit / Verifier agents, exploit tool
 wrappers, machine‑enforced RoE, and the full security‑methodology documentation.
 
-The full `recon → exploit → verify → report` pipeline runs from Compose.
+The full `recon → exploit → verify → report` pipeline runs from Compose, with a
+shared LLM layer (planner, LLM-driven exploit option, LLM report summary and
+verifier notes) and the attack-skills library on top.
 
-**Next:** evaluation (DVWA at higher security levels, then a benchmark subset).
+### Evaluation
+
+`python -m graduation_project.benchmark.evaluate` runs the pipeline over a set
+of scenarios and writes a comparison report (`reports/evaluation.md`). The DVWA
+preset compares the deterministic exploit path, the same with the dynamic
+planner on, and the LLM-driven path side by side (confirmed findings, flag,
+steps, time, LLM usage). Add XBOW challenges with
+`--benchmarks <dir> --xbow-id XBEN-073-24` (repeatable); building a challenge
+needs Docker plus reachable OS-package mirrors for its base image.
+
+**Next:** DVWA at higher security levels, and a larger benchmark subset.
