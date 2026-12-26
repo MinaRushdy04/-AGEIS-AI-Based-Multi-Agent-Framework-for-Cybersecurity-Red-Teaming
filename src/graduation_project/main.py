@@ -28,6 +28,7 @@ from graduation_project.agents.exploit import ExploitAgent
 from graduation_project.agents.recon import ReconAgent
 from graduation_project.agents.reporter import ReporterAgent
 from graduation_project.agents.verifier import VerifierAgent
+from graduation_project.config import GEMINI_API_KEY, GEMINI_MODEL
 from graduation_project.core.engagement import default_plan
 from graduation_project.core.orchestrator import Budget, Orchestrator
 from graduation_project.core.roe import RulesOfEngagement
@@ -48,6 +49,7 @@ def accept_any_nonempty_flag(candidate: str) -> bool:
 
 
 def main():
+    print(f"LLM    : {GEMINI_MODEL if GEMINI_API_KEY else 'OFF (GEMINI_API_KEY is not set)'}")
     engagement = default_plan(TARGET)
     roe = RulesOfEngagement.from_roe_file(ROE_FILE)
     store = Store(STORE_PATH)
