@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from graduation_project.llm import LLMClient
+from graduation_project.llm.factory import LLMFactory
 
 MAX_SUGGESTIONS = 5
 
@@ -59,6 +60,7 @@ def suggest_probes(
         agent="recon",
         purpose="suggest_probes",
         objective_id=objective_id,
+        models=LLMFactory().get_models("recon"),
     )
     # Defense in depth: only accept same-origin relative paths. Reject
     # absolute URLs, scheme changes, or traversal; the caller will also

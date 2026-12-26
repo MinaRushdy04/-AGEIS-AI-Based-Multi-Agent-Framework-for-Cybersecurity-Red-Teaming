@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 from graduation_project import skills
 from graduation_project.agents.exploit.agent import ATTACK_CATEGORIES
 from graduation_project.llm import LLMClient
+from graduation_project.llm.factory import LLMFactory
 
 _PROMPT_TEMPLATE = """You are the planner for an authorized, scoped \
 penetration-testing engagement against ONE pre-approved web target. Based on \
@@ -88,6 +89,7 @@ def plan_attacks(
         agent="planner",
         purpose="plan_attacks",
         objective_id=objective_id,
+        models=LLMFactory().get_models("planner"),
     )
     return _sanitise(proposals, max_objectives)
 

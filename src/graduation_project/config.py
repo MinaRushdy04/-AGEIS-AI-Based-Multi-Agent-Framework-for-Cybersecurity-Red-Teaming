@@ -17,6 +17,20 @@ GEMINI_FALLBACK_MODEL = _setting("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite
 LLM_MAX_CALLS = int(_setting("LLM_MAX_CALLS", "100"))
 LLM_MAX_TOKENS = int(_setting("LLM_MAX_TOKENS", "500000"))
 
+# Per-role model lists (Decepticon-style role specialisation). Each role can
+# name its own ordered list of models; the first that gives a usable answer
+# wins, and the rest are fallbacks. A role left unset returns [] — meaning "use
+# the shared client's default models" ([GEMINI_MODEL, GEMINI_FALLBACK_MODEL]) —
+# so nothing changes until a role is configured. This is what lets the exploit
+# role point at a different model from recon (e.g. one that performs authorized
+# offensive testing) without touching any other role. Set e.g.:
+#   AEGIS_EXPLOIT_MODELS=gemini-3.6-pro,gemini-3.6-flash
+def models_for_role(role: str) -> list[str]:
+    """Ordered model list configured for a role, or [] when the role is unset
+    (the caller then uses the shared client's default models)."""
+    raw = os.getenv(f"AEGIS_{role.upper()}_MODELS", "").strip()
+    return [m.strip() for m in raw.split(",") if m.strip()]
+
 # Which exploit agent to use: "deterministic" (the fixed DVWA checks, default)
 # or "llm" (the LLM drives the tools itself; needs GEMINI_API_KEY).
 EXPLOIT_AGENT = _setting("AEGIS_EXPLOIT_AGENT", "deterministic").lower()
