@@ -147,10 +147,15 @@ whitelist and `plan/roe.json` are enforced. The app container has internet acces
 for the LLM API; the sandbox stays air-gapped. To require a password on the Exec
 API, set `SANDBOX_TOKEN` in `.env`.
 
-**LLM settings:** copy `env.example` to `.env` and set `GEMINI_API_KEY`.
-`GEMINI_MODEL` is optional (default `gemini-3.6-flash`); change it there if
-Google retires the model. Without a key, or if the call fails, Recon logs a
-warning and continues with its deterministic tools only.
+**LLM settings:** copy `env.example` to `.env` and set `GEMINI_API_KEY`. The same
+file sets the model, the fallback model, and the call and token limits for one
+engagement. All agents share one client (`llm/client.py`). Without a key, or if
+every model fails, agents log a warning and continue with their deterministic
+tools. Each LLM call is saved with its prompt and reply in the run log:
+
+```bash
+python -c "import sqlite3; [print(r[0]) for r in sqlite3.connect('runs/engagement.sqlite3').execute('select payload from events where kind=?', ['llm_call'])]"
+```
 
 DVWA is reachable for inspection at `http://localhost:8080/`
 (default credentials `admin` / `password`, security level `low`).
