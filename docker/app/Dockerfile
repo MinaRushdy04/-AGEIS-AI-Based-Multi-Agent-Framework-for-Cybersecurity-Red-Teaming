@@ -13,6 +13,7 @@ RUN uv sync --frozen --no-install-project
 
 # Copy source code
 COPY src ./src
+COPY plan ./plan
 COPY README.md .python-version ./
 
 # Install the application

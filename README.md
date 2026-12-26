@@ -133,9 +133,14 @@ docker compose up -d --build
 docker compose cp sandbox_escape_test.sh sandbox:/tmp/sandbox_escape_test.sh
 docker compose exec sandbox bash /tmp/sandbox_escape_test.sh
 
-# 3) Run the test suite
-python -m pytest -q
+# 3) Run the test suite (no API key or lab needed)
+uv run pytest -q
 ```
+
+**LLM settings:** copy `env.example` to `.env` and set `GEMINI_API_KEY`.
+`GEMINI_MODEL` is optional (default `gemini-3.6-flash`); change it there if
+Google retires the model. Without a key, or if the call fails, Recon logs a
+warning and continues with its deterministic tools only.
 
 DVWA is reachable for inspection at `http://localhost:8080/`
 (default credentials `admin` / `password`, security level `low`).

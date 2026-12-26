@@ -1,10 +1,25 @@
 [project]
 name = "graduation-project"
 version = "0.1.0"
-description = "Add your description here"
+description = "AEGIS - AI-based multi-agent framework for web red-teaming in an isolated lab"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "langchain-gemini>=0.1.1",
-    "google-generativeai",
+    "google-genai>=3.12,<4",
+    "python-dotenv>=1.0",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/graduation_project"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

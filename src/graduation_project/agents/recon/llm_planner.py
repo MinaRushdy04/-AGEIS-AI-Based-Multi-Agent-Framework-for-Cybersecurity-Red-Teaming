@@ -21,6 +21,8 @@ import re
 from dataclasses import dataclass
 
 MAX_SUGGESTIONS = 5
+REQUEST_TIMEOUT_MS = 30_000
+REQUEST_ATTEMPTS = 3  # first try + retries on rate limits / transient server errors
 
 _PROMPT_TEMPLATE = """You are assisting a Recon agent in an authorized, scoped \
 penetration-testing engagement against a single pre-approved target.
@@ -50,7 +52,7 @@ class PlannedProbe:
     path: str
 
 
-def suggest_probes(evidence_summary: str, api_key: str) -> list[PlannedProbe]:
+def suggest_probes(evidence_summary: str, api_key: str, model: str) -> list[PlannedProbe]:
     """Ask Gemini for a short list of additional passive paths to check.
 
     Raises LLMUnavailable on any failure (missing key, missing SDK, API
@@ -61,19 +63,34 @@ def suggest_probes(evidence_summary: str, api_key: str) -> list[PlannedProbe]:
         raise LLMUnavailable("no GEMINI_API_KEY configured")
 
     try:
-        import google.generativeai as genai
+        from google import genai
+        from google.genai import types
     except ImportError as exc:
-        raise LLMUnavailable("google-generativeai package is not installed") from exc
+        raise LLMUnavailable("google-genai package is not installed") from exc
 
+    prompt = _PROMPT_TEMPLATE.format(max_n=MAX_SUGGESTIONS, evidence=evidence_summary)
     try:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel("gemini-2.0-flash")
-        prompt = _PROMPT_TEMPLATE.format(max_n=MAX_SUGGESTIONS, evidence=evidence_summary)
-        response = model.generate_content(prompt)
+        with genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                timeout=REQUEST_TIMEOUT_MS,
+                retry_options=types.HttpRetryOptions(attempts=REQUEST_ATTEMPTS),
+            ),
+        ) as client:
+            response = client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=list[str],
+                ),
+            )
         text = (response.text or "").strip()
-    except Exception as exc:  # network error, auth error, SDK error, etc.
-        raise LLMUnavailable(f"Gemini call failed: {exc}") from exc
+    except Exception as exc:  # network error, auth error, retired model, etc.
+        raise LLMUnavailable(f"Gemini call failed ({model}): {exc}") from exc
 
+    if not text:
+        raise LLMUnavailable(f"Gemini returned an empty response ({model})")
     return _parse_suggestions(text)
 
 

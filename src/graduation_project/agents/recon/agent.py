@@ -17,6 +17,7 @@ flag and therefore can never report SOLVED:
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
@@ -37,10 +38,12 @@ from graduation_project.agents.recon.probe_fetch import (
     ToolUnavailable as ProbeFetchUnavailable,
     fetch_path,
 )
-from graduation_project.config import GEMINI_API_KEY
+from graduation_project.config import GEMINI_API_KEY, GEMINI_MODEL
 from graduation_project.core.contracts import AgentResult, Finding, Task
 from graduation_project.core.outcomes import Outcome
 from graduation_project.core.roe import RoEViolation, host_of
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -201,8 +204,9 @@ class ReconAgent:
 
         evidence_summary = "\n".join(f"- {f.title}: {f.detail}" for f in findings)
         try:
-            probes = suggest_probes(evidence_summary, GEMINI_API_KEY)
+            probes = suggest_probes(evidence_summary, GEMINI_API_KEY, GEMINI_MODEL)
         except LLMUnavailable as exc:
+            log.warning("Recon is continuing WITHOUT its AI step: %s", exc)
             return _StepOutcome("llm_planner", ran=False, note=str(exc))
 
         if not probes:
