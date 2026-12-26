@@ -1,22 +1,16 @@
 """nikto wrapper: web-specific scan for exposed paths, outdated software,
 and other findings nikto reports. Uses nikto's own JSON output format so
 parsing doesn't depend on screen-scraping plain text, with a plain-text
-fallback for older nikto builds that don't support `-Format json`.
+fallback for nikto builds whose `-Format json` is missing or broken.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import shutil
-import subprocess
-import tempfile
 from dataclasses import dataclass
-from pathlib import Path
 
-
-class ToolUnavailable(Exception):
-    """Raised when the required CLI tool is not installed."""
+from graduation_project.core.sandbox import ToolUnavailable, run_tool
 
 
 @dataclass
@@ -27,42 +21,30 @@ class NiktoFinding:
 
 
 def run_nikto_scan(target_url: str, timeout: int = 300) -> list[NiktoFinding]:
-    if shutil.which("nikto") is None:
-        raise ToolUnavailable("nikto is not installed on this host")
+    out_name = "nikto_out.json"
+    # -maxtime makes nikto stop and still write its results before our own
+    # timeout would kill it and lose them.
+    base_cmd = ["nikto", "-h", target_url, "-ask", "no", "-maxtime", f"{int(timeout * 0.8)}s"]
+    proc = run_tool(
+        [*base_cmd, "-Format", "json", "-o", out_name], timeout=timeout, collect=[out_name]
+    )
+    try:
+        return _parse_nikto_json(proc.files.get(out_name, ""))
+    except json.JSONDecodeError:
+        pass
 
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        out_path = Path(tmp_dir) / "nikto_out.json"
-        cmd = [
-            "nikto",
-            "-h", target_url,
-            "-Format", "json",
-            "-o", str(out_path),
-            "-ask", "no",
-        ]
-        try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=timeout, check=False
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise RuntimeError(f"nikto timed out after {timeout}s") from exc
-
-        if out_path.exists() and out_path.stat().st_size > 0:
-            return _parse_nikto_json(out_path.read_text(encoding="utf-8", errors="replace"))
-
-        # Fallback: nikto refused/doesn't support -Format json, or crashed
-        # before writing output; salvage what we can from stdout.
-        text = proc.stdout or ""
-        if not text.strip():
-            detail = proc.stderr.strip() or f"nikto exited {proc.returncode} with no output"
-            raise RuntimeError(detail)
-        return _parse_nikto_text(text)
+    # Some builds have no JSON support, and nikto 2.5.0 crashes at its first
+    # finding while writing JSON. Both leave the scan unfinished, so run it
+    # again with plain text output.
+    proc = run_tool(base_cmd, timeout=timeout)
+    if not proc.stdout.strip():
+        detail = proc.stderr.strip() or f"nikto exited {proc.returncode} with no output"
+        raise RuntimeError(detail)
+    return _parse_nikto_text(proc.stdout)
 
 
 def _parse_nikto_json(raw: str) -> list[NiktoFinding]:
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return _parse_nikto_text(raw)
+    data = json.loads(raw)
 
     # Nikto's JSON shape has varied across versions: sometimes a single
     # object with a "vulnerabilities" list, sometimes a bare list of scans.
@@ -88,20 +70,28 @@ def _parse_nikto_json(raw: str) -> list[NiktoFinding]:
     return findings
 
 
-_TEXT_LINE_RE = re.compile(r"^\+\s*(?P<url>\S+)?:?\s*(?P<msg>.+)$")
+# "+ [750500] /docs/: Directory indexing found." -> id, url "/docs/", message.
+# nikto 2.5 prints no id, and some lines have no url.
+_TEXT_LINE_RE = re.compile(r"^\+\s+(?:\[(?P<id>\d+)\]\s+)?(?:(?P<url>/\S*):\s+)?(?P<msg>.+)$")
+# Lines about the scan itself rather than the target.
+_TEXT_NOISE_RE = re.compile(
+    r"^\+ (?:Target |Platform:|Start Time|End Time|ERROR|\d+ requests:|\d+ host\(s\) tested)"
+)
 
 
 def _parse_nikto_text(text: str) -> list[NiktoFinding]:
     findings = []
     for line in text.splitlines():
         line = line.strip()
-        if not line.startswith("+") or line.startswith("+ Target") or line.startswith("+ Server"):
-            if line.startswith("+ Server"):
-                findings.append(NiktoFinding(item_id="server-banner", url="", message=line[2:].strip()))
-            continue
         match = _TEXT_LINE_RE.match(line)
-        if match:
-            findings.append(
-                NiktoFinding(item_id="", url=match.group("url") or "", message=match.group("msg").strip())
+        if not match or _TEXT_NOISE_RE.match(line):
+            continue
+        is_banner = line.startswith("+ Server:")
+        findings.append(
+            NiktoFinding(
+                item_id="server-banner" if is_banner else match.group("id") or "",
+                url=match.group("url") or "",
+                message=match.group("msg").strip(),
             )
+        )
     return findings

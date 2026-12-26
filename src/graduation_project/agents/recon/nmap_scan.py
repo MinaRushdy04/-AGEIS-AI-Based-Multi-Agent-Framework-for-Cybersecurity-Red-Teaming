@@ -7,14 +7,10 @@ binding, so the agent needs no extra dependency beyond the CLI tool itself.
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
-
-class ToolUnavailable(Exception):
-    """Raised when the required CLI tool is not installed."""
+from graduation_project.core.sandbox import ToolUnavailable, run_tool
 
 
 @dataclass
@@ -42,16 +38,8 @@ def run_nmap_scan(host: str, timeout: int = 180) -> list[PortFinding]:
     `host` must be a bare hostname/IP (no scheme) — the caller is
     responsible for scope enforcement before this is invoked.
     """
-    if shutil.which("nmap") is None:
-        raise ToolUnavailable("nmap is not installed on this host")
-
     cmd = ["nmap", "-sV", "-Pn", "-oX", "-", host]
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, check=False
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"nmap timed out after {timeout}s") from exc
+    proc = run_tool(cmd, timeout=timeout)
 
     if not proc.stdout.strip():
         detail = proc.stderr.strip() or f"nmap exited {proc.returncode} with no output"

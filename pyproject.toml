@@ -6,12 +6,16 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "google-genai>=3.12,<4",
+    "pydantic>=2.9",
     "python-dotenv>=1.0",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=8",
+    # exec_server.py runs in the sandbox image; its tests need these here
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
 ]
 
 [build-system]

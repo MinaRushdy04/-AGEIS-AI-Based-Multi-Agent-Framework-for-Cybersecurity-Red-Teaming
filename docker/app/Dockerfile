@@ -9,7 +9,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 
 # Install project dependencies
-RUN uv sync --frozen --no-install-project
+RUN uv sync --frozen --no-dev --no-install-project
 
 # Copy source code
 COPY src ./src
@@ -17,9 +17,10 @@ COPY plan ./plan
 COPY README.md .python-version ./
 
 # Install the application
-RUN uv sync --frozen
+RUN uv sync --frozen --no-dev
 
 ENV PATH="/app/.venv/bin:$PATH"
 
-CMD ["python", "-m", "graduation_project.main"]
+# Make sure DVWA has a database, then run the engagement
+CMD ["sh", "-c", "python -m graduation_project.lab_setup && exec python -m graduation_project.main"]
 

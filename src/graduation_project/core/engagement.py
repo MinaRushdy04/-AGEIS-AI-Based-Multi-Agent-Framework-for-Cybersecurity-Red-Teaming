@@ -132,6 +132,7 @@ def default_plan(target: str) -> Engagement:
             phase=Phase.ENUMERATE,
             agent_type="recon",
             target=target,
+            params={"mode": "enumerate"},
             depends_on=[recon.id],
             acceptance_criteria=[
                 "Candidate parameters / inputs are enumerated from recon output.",

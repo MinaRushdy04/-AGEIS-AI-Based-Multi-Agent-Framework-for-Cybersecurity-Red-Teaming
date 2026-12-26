@@ -16,3 +16,5 @@ sandbox/
 testing don't touch.py
 # Orchestrator run logs
 runs/
+# Generated engagement reports
+reports/

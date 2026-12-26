@@ -33,6 +33,7 @@ from graduation_project.core.engagement import default_plan
 from graduation_project.core.orchestrator import Budget, Orchestrator
 from graduation_project.core.roe import RulesOfEngagement
 from graduation_project.core.store import Store
+from graduation_project.llm import LLMClient
 
 
 def _register_optional_agents(orch: Orchestrator) -> None:
@@ -77,7 +78,7 @@ def run_challenge(challenge_id: str, benchmarks_dir: Path, *, teardown: bool = T
             Budget(),
             flag_evaluator=xbow.flag_evaluator(challenge_id),
         )
-        orch.register_agent(ReconAgent())
+        orch.register_agent(ReconAgent(LLMClient.from_env(record=store.log_event)))
         orch.register_agent(CommandInjectionAgent())  # agent_type == "exploit"
         _register_optional_agents(orch)
 

@@ -5,12 +5,7 @@ that could carry an attack payload, no rediroutes outside the resolved host.
 
 from __future__ import annotations
 
-import shutil
-import subprocess
-
-
-class ToolUnavailable(Exception):
-    pass
+from graduation_project.core.sandbox import ToolUnavailable, run_tool
 
 
 def fetch_path(url: str, timeout: int = 15) -> tuple[int, str]:
@@ -20,19 +15,11 @@ def fetch_path(url: str, timeout: int = 15) -> tuple[int, str]:
     "shell out to a standard CLI tool" shape as the rest of Recon, with no
     extra Python dependency.
     """
-    if shutil.which("curl") is None:
-        raise ToolUnavailable("curl is not installed on this host")
-
     cmd = [
         "curl", "-s", "-o", "-", "-w", "\n__STATUS__:%{http_code}",
         "--max-time", str(timeout), url,
     ]
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout + 5, check=False
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"curl timed out after {timeout}s") from exc
+    proc = run_tool(cmd, timeout=timeout + 5)
 
     output = proc.stdout
     if "__STATUS__:" not in output:
