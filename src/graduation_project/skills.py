@@ -55,6 +55,20 @@ class Skill:
     body: str          # the Markdown sections (everything after the header)
     text: str          # the whole file, for injecting into a prompt
 
+    def section(self, heading: str) -> str:
+        """Return the text of the `## <heading>` section, or "" if absent.
+        Used by the Reporter to pull a class's remediation guidance."""
+        want = heading.strip().lower()
+        out: list[str] = []
+        capturing = False
+        for line in self.body.splitlines():
+            if line.startswith("## "):
+                capturing = line[3:].strip().lower() == want
+                continue
+            if capturing:
+                out.append(line)
+        return "\n".join(out).strip()
+
 
 def _skill_path(vuln_class: str) -> Path:
     # Guard against anything but a bare class name reaching the filesystem.

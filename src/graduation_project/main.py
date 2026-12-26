@@ -67,8 +67,8 @@ def main():
     print(f"Planner: {'llm (dynamic objectives)' if planner_on else 'off (static plan)'}")
     orch.register_agent(ReconAgent(llm))
     orch.register_agent(exploit)
-    orch.register_agent(VerifierAgent())
-    orch.register_agent(ReporterAgent())
+    orch.register_agent(VerifierAgent(llm))
+    orch.register_agent(ReporterAgent(llm))
 
     summary = orch.run()  # plain dict — see Orchestrator._summary()
 
