@@ -151,7 +151,19 @@ API, set `SANDBOX_TOKEN` in `.env`.
 file sets the model, the fallback model, and the call and token limits for one
 engagement. All agents share one client (`llm/client.py`). Without a key, or if
 every model fails, agents log a warning and continue with their deterministic
-tools. Set `AEGIS_EXPLOIT_AGENT=llm` to use the LLM-driven exploit agent
+tools. **Per-role models.** Each agent role can use its own ordered model list via
+`AEGIS_<ROLE>_MODELS` (e.g. `AEGIS_EXPLOIT_MODELS`), resolved by
+`llm/factory.py` (`LLMFactory`); unset roles use the shared default. The first
+model that gives a usable answer wins and the rest are fallbacks. For the
+exploit loop, `run_loop_fallback` additionally moves to the next model when one
+*declines* the task (finishes immediately without acting) — detected by the
+shape of the run, not by matching words — so the exploit role can point at a
+model that performs authorized security-testing execution, with fallbacks, and
+with no attempt to defeat any model's safety policy. If no configured model
+acts, the run falls back to the deterministic agent. The exploit role also
+loads an authorized-lab system prompt (`llm/prompts/exploit.md`).
+
+Set `AEGIS_EXPLOIT_AGENT=llm` to use the LLM-driven exploit agent
 (`agents/exploit/llm_agent.py`): instead of the fixed DVWA checks, the model is
 given a toolset (`http_get`, `http_post`, `list_forms`, `sqlmap`) and drives
 its own explore-and-test loop, so it also works on targets other than DVWA. It

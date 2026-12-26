@@ -94,17 +94,22 @@ class LLMClient:
         agent: str,
         purpose: str,
         objective_id: int | None = None,
+        models: Sequence[str] | None = None,
     ) -> T:
         """Ask one question and return the answer as a validated `schema` value.
 
         `agent`, `purpose` and `objective_id` only label the call in the record.
-        Raises LLMUnavailable if no model gives a valid answer.
+        `models` overrides the client's default model list for this call — the
+        LLMFactory passes a role's models here, so the exploit role can use
+        different models (and fallbacks) from recon. Raises LLMUnavailable if no
+        model gives a valid answer.
         """
         if not self.enabled:
             raise LLMUnavailable("no GEMINI_API_KEY configured")
 
+        candidates = list(dict.fromkeys(m for m in (models or self.models) if m))
         failures: list[str] = []
-        for model in self.models:
+        for model in candidates:
             if model in self._retired:
                 failures.append(f"{model}: retired")
                 continue

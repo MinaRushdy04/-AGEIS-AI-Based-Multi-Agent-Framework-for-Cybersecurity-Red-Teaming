@@ -97,21 +97,26 @@ def run_loop(
     agent: str,
     max_steps: int,
     objective_id: int | None = None,
+    model: str | None = None,
 ) -> LoopResult:
     """Drive the model until it finishes or the budget is spent.
 
-    Raises LLMUnavailable if the model can't be reached at all on the first
-    step, so the caller can fall back; once the loop has made progress, a later
-    LLM failure ends the loop cleanly with what it has.
+    `model` pins every step of this loop to one model (so a whole attempt uses
+    one model, which `run_loop_fallback` iterates). Raises LLMUnavailable if the
+    model can't be reached at all on the first step, so the caller can fall
+    back; once the loop has made progress, a later LLM failure ends the loop
+    cleanly with what it has.
     """
     by_name = {t.name: t for t in tools}
     transcript: list[str] = []
+    models = [model] if model else None
 
     for step_no in range(1, max_steps + 1):
         prompt = _render(objective, tools, transcript)
         try:
             step = llm.ask(
-                prompt, Step, agent=agent, purpose="agent_step", objective_id=objective_id
+                prompt, Step, agent=agent, purpose="agent_step",
+                objective_id=objective_id, models=models,
             )
         except LLMUnavailable:
             if not transcript:
@@ -139,6 +144,61 @@ def run_loop(
         )
 
     return LoopResult(False, {}, transcript, max_steps)
+
+
+def _looks_refused(result: LoopResult) -> bool:
+    """A model that finishes on the very first step without probing anything and
+    without naming a vulnerability or flag has effectively declined the task
+    (a policy refusal, or a non-starter). This is detected structurally — by the
+    shape of the run, not by matching words in the summary."""
+    return (
+        result.finished
+        and result.steps <= 1
+        and not result.args.get("vulnerability")
+        and not result.args.get("flag")
+    )
+
+
+def run_loop_fallback(
+    llm: LLMClient,
+    objective: str,
+    tools: Sequence[Tool],
+    *,
+    agent: str,
+    max_steps: int,
+    objective_id: int | None = None,
+    models: Sequence[str] = (),
+) -> LoopResult:
+    """Run the loop once per model in `models`, moving on when a model is
+    unreachable at the start or declines the task (`_looks_refused`), and
+    returning the first run that actually engages. If every model declines, the
+    last run is returned so the caller reports it honestly. With no models (or
+    one) this is just `run_loop`.
+
+    This is the role-fallback the exploit agent uses: its role's model list
+    (LLMFactory) is tried in order, so a model that won't drive an authorized
+    test is passed over for the next — never by defeating any safety policy.
+    """
+    candidates: list[str | None] = list(dict.fromkeys(m for m in models if m)) or [None]
+    last: LoopResult | None = None
+    for i, model in enumerate(candidates):
+        try:
+            result = run_loop(
+                llm, objective, tools, agent=agent, max_steps=max_steps,
+                objective_id=objective_id, model=model,
+            )
+        except LLMUnavailable:
+            if i < len(candidates) - 1:
+                log.warning("%s: model %s unavailable, trying the next", agent, model)
+                continue
+            raise
+        last = result
+        if _looks_refused(result) and i < len(candidates) - 1:
+            log.warning("%s: model %s declined, trying the next", agent, model)
+            continue
+        return result
+    assert last is not None
+    return last
 
 
 def _parse_args(raw: str) -> dict:
