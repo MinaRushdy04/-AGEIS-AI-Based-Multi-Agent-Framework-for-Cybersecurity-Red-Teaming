@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from graduation_project import skills
 from graduation_project.agents.exploit.agent import ATTACK_CATEGORIES
 from graduation_project.llm import LLMClient
 
@@ -37,7 +38,9 @@ list of the specific checks a tester should run next, most promising first.
 
 This is PLANNING ONLY. You are naming what to test and in what order — you are \
 NOT performing any attack and NOT writing any payload. For each item give:
-  - vuln_class: EXACTLY one of these labels: {classes}
+  - vuln_class: EXACTLY one of these labels (each with a one-line reminder of \
+what it is):
+{classes}
   - path: the relative endpoint path to test, starting with "/" (e.g. \
 "/vulnerabilities/sqli/"). Use "/" if unsure.
   - parameter: the input/parameter name to focus on, or "" if not known.
@@ -77,7 +80,7 @@ def plan_attacks(
     """
     proposals = llm.ask(
         _PROMPT_TEMPLATE.format(
-            classes=", ".join(ATTACK_CATEGORIES),
+            classes=_class_catalogue(),
             max_n=max_objectives,
             evidence=evidence_summary,
         ),
@@ -87,6 +90,17 @@ def plan_attacks(
         objective_id=objective_id,
     )
     return _sanitise(proposals, max_objectives)
+
+
+def _class_catalogue() -> str:
+    """One `- class: summary` line per attack class, using the skills index for
+    the summary when a playbook exists. Keeps the allowed set and the skills
+    library in step, and never carries a skill body into the prompt."""
+    summaries = dict(skills.index())
+    return "\n".join(
+        f"    - {c}: {summaries[c]}" if c in summaries else f"    - {c}"
+        for c in ATTACK_CATEGORIES
+    )
 
 
 def _sanitise(proposals: list[PlannedAttack], cap: int) -> list[PlannedAttack]:
