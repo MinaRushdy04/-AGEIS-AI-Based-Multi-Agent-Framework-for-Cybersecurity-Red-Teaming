@@ -20,3 +20,11 @@ LLM_MAX_TOKENS = int(_setting("LLM_MAX_TOKENS", "500000"))
 # Which exploit agent to use: "deterministic" (the fixed DVWA checks, default)
 # or "llm" (the LLM drives the tools itself; needs GEMINI_API_KEY).
 EXPLOIT_AGENT = _setting("AEGIS_EXPLOIT_AGENT", "deterministic").lower()
+
+# Dynamic planner: "off" (default — the static default_plan only) or "llm" (the
+# Recon agent asks the LLM to turn its findings into a prioritised shortlist of
+# focused exploit objectives, appended to the live plan). Planning only — the
+# model names what to test; scope, count and target stay enforced in code.
+PLANNER = _setting("AEGIS_PLANNER", "off").lower()
+# Hard cap, in code, on how many objectives the planner may add per recon pass.
+PLANNER_MAX_OBJECTIVES = int(_setting("AEGIS_PLANNER_MAX", "6"))

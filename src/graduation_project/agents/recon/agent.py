@@ -42,10 +42,13 @@ from graduation_project.agents.recon.probe_fetch import (
     ToolUnavailable as ProbeFetchUnavailable,
     fetch_path,
 )
+from graduation_project import config
 from graduation_project.core.contracts import AgentResult, Finding, Task
+from graduation_project.core.engagement import Objective, Phase
 from graduation_project.core.outcomes import Outcome
 from graduation_project.core.roe import RoEViolation, host_of
 from graduation_project.llm import LLMClient, LLMUnavailable
+from graduation_project.llm.planner import plan_attacks
 
 log = logging.getLogger(__name__)
 
@@ -103,6 +106,62 @@ class ReconAgent:
             + "; ".join(summary_bits)
         )
         return AgentResult(Outcome.FAILED, summary, findings=findings)
+
+    # -- dynamic planning ------------------------------------------------------
+
+    def followups(self, obj: "Objective", result: AgentResult) -> list["Objective"]:
+        """Turn this recon pass's findings into focused EXPLOIT objectives.
+
+        The orchestrator calls this after recording the result and appends any
+        Objectives returned (see Orchestrator._append_followups). Off unless
+        AEGIS_PLANNER=llm. The LLM only names what to test and in what order;
+        the target is forced to this objective's (already in-scope) target and
+        the count is capped in code. Any failure yields no objectives, so the
+        static plan is unaffected — planning never blocks or breaks a run.
+        """
+        if config.PLANNER != "llm" or not self._llm.enabled:
+            return []
+        # Plan once, off the first (non-enumerate) recon pass, when there is
+        # evidence to reason over.
+        if obj.params.get("mode") == "enumerate" or not result.findings:
+            return []
+
+        evidence = "\n".join(f"- {f.title}: {f.detail}" for f in result.findings)
+        try:
+            proposals = plan_attacks(
+                evidence, self._llm,
+                max_objectives=config.PLANNER_MAX_OBJECTIVES,
+                objective_id=obj.id,
+            )
+        except LLMUnavailable as exc:
+            log.warning("Planner produced no objectives (LLM unavailable): %s", exc)
+            return []
+
+        objectives: list[Objective] = []
+        for p in proposals:
+            desc = f"Test {p.vuln_class} at {p.path}"
+            if p.parameter:
+                desc += f" (parameter {p.parameter})"
+            if p.rationale:
+                desc += f" — {p.rationale}"
+            objectives.append(
+                Objective(
+                    description=desc,
+                    phase=Phase.EXPLOIT,
+                    agent_type="exploit",
+                    target=obj.target,  # forced in-scope target; never the model's choice
+                    params={"focus": {
+                        "vuln_class": p.vuln_class,
+                        "path": p.path,
+                        "parameter": p.parameter,
+                        "rationale": p.rationale,
+                    }},
+                    acceptance_criteria=[
+                        f"{p.vuln_class} at {p.path} is demonstrated or ruled out.",
+                    ],
+                )
+            )
+        return objectives
 
     # -- individual scan steps -------------------------------------------------
 

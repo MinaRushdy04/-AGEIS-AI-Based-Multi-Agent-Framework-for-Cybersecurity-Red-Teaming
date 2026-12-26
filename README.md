@@ -159,6 +159,15 @@ needs a key; without one the run falls back to the deterministic agent. Tool
 output is framed as untrusted, and every tool still goes through the sandbox,
 so `plan/roe.json` bounds it.
 
+Set `AEGIS_PLANNER=llm` to turn on the dynamic planner (`llm/planner.py`):
+after recon, the LLM turns the findings into a prioritised shortlist of focused
+exploit objectives, which the Recon agent appends to the live plan through the
+orchestrator's `followups` hook. The model only names *what* to test (a
+vulnerability class from a fixed list, a path, a parameter) and *in what order*;
+the code forces the target to the in-scope one, drops unknown classes, and caps
+the count (`AEGIS_PLANNER_MAX`). Off by default, so the static plan is unchanged;
+no key, or an LLM refusal, simply yields no extra objectives.
+
 Each LLM call is saved with its prompt and reply in the run log:
 
 ```bash
@@ -188,4 +197,4 @@ wrappers, machine‑enforced RoE, and the full security‑methodology documentat
 
 The full `recon → exploit → verify → report` pipeline runs from Compose.
 
-**Next:** LLM-driven Recon and Exploit agents, dynamic planning, and evaluation.
+**Next:** LLM in the Verifier/Reporter, attack-skills files, and evaluation.
