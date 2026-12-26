@@ -28,11 +28,11 @@ from graduation_project.agents.exploit import ExploitAgent
 from graduation_project.agents.recon import ReconAgent
 from graduation_project.agents.reporter import ReporterAgent
 from graduation_project.agents.verifier import VerifierAgent
-from graduation_project.config import GEMINI_API_KEY, GEMINI_MODEL
 from graduation_project.core.engagement import default_plan
 from graduation_project.core.orchestrator import Budget, Orchestrator
 from graduation_project.core.roe import RulesOfEngagement
 from graduation_project.core.store import Store
+from graduation_project.llm import LLMClient
 
 TARGET = "http://dvwa"
 ROE_FILE = Path(__file__).resolve().parents[2] / "plan" / "roe.json"
@@ -49,15 +49,18 @@ def accept_any_nonempty_flag(candidate: str) -> bool:
 
 
 def main():
-    print(f"LLM    : {GEMINI_MODEL if GEMINI_API_KEY else 'OFF (GEMINI_API_KEY is not set)'}")
     engagement = default_plan(TARGET)
     roe = RulesOfEngagement.from_roe_file(ROE_FILE)
     store = Store(STORE_PATH)
+    # One client for all agents, so the limits cover the whole engagement and
+    # every call lands in this run's log.
+    llm = LLMClient.from_env(record=store.log_event)
+    print(f"LLM    : {llm.describe()}")
     orch = Orchestrator(
         engagement, roe, store, Budget(), flag_evaluator=accept_any_nonempty_flag
     )
 
-    orch.register_agent(ReconAgent())
+    orch.register_agent(ReconAgent(llm))
     orch.register_agent(ExploitAgent())
     orch.register_agent(VerifierAgent())
     orch.register_agent(ReporterAgent())
@@ -67,6 +70,7 @@ def main():
     print(f"Target : {summary['target']}")
     print(f"Flag   : {summary['flag']}")
     print(f"Steps  : {summary['steps']}")
+    print(f"LLM use: {llm.usage()}")
     print("Objectives:")
     for obj in summary["objectives"]:
         print(

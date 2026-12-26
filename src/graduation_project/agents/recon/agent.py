@@ -29,7 +29,7 @@ from graduation_project.agents.recon.header_check import (
     ToolUnavailable as HeaderToolUnavailable,
     run_header_check,
 )
-from graduation_project.agents.recon.llm_planner import LLMUnavailable, suggest_probes
+from graduation_project.agents.recon.llm_planner import suggest_probes
 from graduation_project.agents.recon.nikto_scan import (
     ToolUnavailable as NiktoUnavailable,
     run_nikto_scan,
@@ -42,10 +42,10 @@ from graduation_project.agents.recon.probe_fetch import (
     ToolUnavailable as ProbeFetchUnavailable,
     fetch_path,
 )
-from graduation_project.config import GEMINI_API_KEY, GEMINI_MODEL
 from graduation_project.core.contracts import AgentResult, Finding, Task
 from graduation_project.core.outcomes import Outcome
 from graduation_project.core.roe import RoEViolation, host_of
+from graduation_project.llm import LLMClient, LLMUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +59,9 @@ class _StepOutcome:
 
 class ReconAgent:
     agent_type = "recon"
+
+    def __init__(self, llm: LLMClient | None = None) -> None:
+        self._llm = llm or LLMClient.from_env()
 
     def run(self, task: Task) -> AgentResult:
         # Defensive scope check even though the orchestrator enforces this
@@ -229,7 +232,7 @@ class ReconAgent:
         )
 
     def _run_llm_planner(self, task: Task, findings: list[Finding]) -> _StepOutcome:
-        """The hybrid 'AI' layer: Gemini reads what the deterministic tools
+        """The hybrid 'AI' layer: the LLM reads what the deterministic tools
         already found and suggests a few extra passive paths worth a GET
         request (e.g. /robots.txt, /.git/config). Still pure recon — the
         model is never given the ability to submit forms or run exploits,
@@ -241,7 +244,7 @@ class ReconAgent:
 
         evidence_summary = "\n".join(f"- {f.title}: {f.detail}" for f in findings)
         try:
-            probes = suggest_probes(evidence_summary, GEMINI_API_KEY, GEMINI_MODEL)
+            probes = suggest_probes(evidence_summary, self._llm, task.objective_id)
         except LLMUnavailable as exc:
             log.warning("Recon is continuing WITHOUT its AI step: %s", exc)
             return _StepOutcome("llm_planner", ran=False, note=str(exc))
