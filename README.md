@@ -151,14 +151,17 @@ API, set `SANDBOX_TOKEN` in `.env`.
 file sets the model, the fallback model, and the call and token limits for one
 engagement. All agents share one client (`llm/client.py`). Without a key, or if
 every model fails, agents log a warning and continue with their deterministic
-tools. **Providers.** The shared client talks to two providers through `llm/providers.py`,
-chosen per model id: a plain id (`gemini-3.6-flash`) goes to **Gemini**, and a
-`vendor/model` id (`meta-llama/llama-3.1-70b-instruct`) goes to **OpenRouter**, an
-OpenAI-compatible gateway (`OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`). This lets
-the exploit role use a model from another vendor — one that performs authorized
-security-testing execution — while recon/planner stay on Gemini, with no change
-to any agent: only the model list changes. A model whose provider has no key is
-skipped at call time, so the fallback simply moves on.
+tools. **Providers.** The shared client talks to three providers through `llm/providers.py`,
+chosen per model id: a `claude...` id goes to **Anthropic** (Claude Messages API,
+`ANTHROPIC_API_KEY`); a `vendor/model` id (contains `/`, e.g.
+`meta-llama/llama-3.1-70b-instruct`) goes to **OpenRouter**, an OpenAI-compatible
+gateway (`OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`); anything else
+(`gemini-3.6-flash`) goes to **Gemini**. This lets the exploit role use a model
+from another vendor — one that performs authorized security-testing execution —
+while recon/planner stay on Gemini, with no change to any agent: only the model
+list changes. A model whose provider has no key is skipped at call time, so the
+fallback simply moves on. Adding another OpenAI-compatible gateway or API later
+is a change in `llm/providers.py` alone.
 
 **Per-role models.** Each agent role can use its own ordered model list via
 `AEGIS_<ROLE>_MODELS` (e.g. `AEGIS_EXPLOIT_MODELS`), resolved by

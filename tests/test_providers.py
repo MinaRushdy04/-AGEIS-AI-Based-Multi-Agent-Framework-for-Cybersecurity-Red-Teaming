@@ -38,11 +38,18 @@ def _ok(content: str, tokens: int = 7) -> _Resp:
                        "usage": {"total_tokens": tokens}})
 
 
+def _ok_anthropic(content: str, in_tok: int = 3, out_tok: int = 4) -> _Resp:
+    return _Resp(200, {"content": [{"type": "text", "text": content}],
+                       "usage": {"input_tokens": in_tok, "output_tokens": out_tok}})
+
+
 class RouteTests(unittest.TestCase):
     def test_route(self):
         self.assertEqual(providers.route("openai/gpt-4o-mini"), providers.OPENROUTER)
         self.assertEqual(providers.route("meta-llama/llama-3.1-70b"), providers.OPENROUTER)
         self.assertEqual(providers.route("gemini-3.6-flash"), providers.GEMINI)
+        self.assertEqual(providers.route("claude-sonnet-4-5"), providers.ANTHROPIC)
+        self.assertEqual(providers.route("claude-3-5-haiku-latest"), providers.ANTHROPIC)
 
     def test_strip_fences(self):
         self.assertEqual(providers._strip_fences('```json\n{"a":1}\n```'), '{"a":1}')
@@ -77,6 +84,30 @@ class OpenRouterRequestTests(unittest.TestCase):
         self.assertEqual(cm.exception.code, 429)
 
 
+class AnthropicRequestTests(unittest.TestCase):
+    def test_request_shape_and_token_sum(self):
+        with mock.patch("graduation_project.llm.providers.requests.post",
+                        return_value=_ok_anthropic('{"value":"x"}')) as post:
+            gen = providers._generate_anthropic(
+                "k", "https://api.anthropic.com", "2023-06-01",
+                "claude-sonnet-4-5", "hi", Obj)
+        self.assertEqual(gen.text, '{"value":"x"}')
+        self.assertEqual(gen.tokens, 7)  # 3 input + 4 output
+        headers = post.call_args.kwargs["headers"]
+        self.assertEqual(headers["x-api-key"], "k")
+        self.assertEqual(headers["anthropic-version"], "2023-06-01")
+        body = post.call_args.kwargs["json"]
+        self.assertIn("max_tokens", body)
+        self.assertTrue(post.call_args.args[0].endswith("/v1/messages"))
+
+    def test_http_error_maps_to_provider_error(self):
+        with mock.patch("graduation_project.llm.providers.requests.post",
+                        return_value=_Resp(529, "overloaded")):
+            with self.assertRaises(providers.ProviderError) as cm:
+                providers._generate_anthropic("k", "b", "v", "claude-x", "hi", Obj)
+        self.assertEqual(cm.exception.code, 529)
+
+
 class ClientRoutingTests(unittest.TestCase):
     def _client(self, **kw) -> LLMClient:
         return LLMClient("", [], max_calls=10, max_tokens=10_000, **kw)
@@ -101,6 +132,17 @@ class ClientRoutingTests(unittest.TestCase):
                              models=["gemini-3.6-flash", "openai/gpt-4o-mini"])
         self.assertEqual(out.value, "ok")
         self.assertEqual(client.calls, 1)  # the skipped Gemini model spent nothing
+
+    def test_claude_model_runs_with_only_anthropic_key(self):
+        client = self._client(anthropic_key="ak", anthropic_base="b",
+                              anthropic_version="2023-06-01")
+        self.assertTrue(client.enabled)
+        with mock.patch("graduation_project.llm.providers.requests.post",
+                        return_value=_ok_anthropic('{"value":"c"}')):
+            out = client.ask("p", Obj, agent="exploit", purpose="t",
+                             models=["claude-sonnet-4-5"])
+        self.assertEqual(out.value, "c")
+        self.assertEqual(client.calls, 1)
 
     def test_no_keys_means_disabled(self):
         client = self._client()

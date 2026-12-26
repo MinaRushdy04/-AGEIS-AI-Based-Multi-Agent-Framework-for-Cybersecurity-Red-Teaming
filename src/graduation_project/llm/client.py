@@ -53,6 +53,9 @@ class LLMClient:
         record: Callable[..., None] | None = None,
         openrouter_key: str = "",
         openrouter_base: str = "",
+        anthropic_key: str = "",
+        anthropic_base: str = "",
+        anthropic_version: str = "",
     ) -> None:
         self.models = list(dict.fromkeys(m for m in models if m))
         self.max_calls = max_calls
@@ -62,6 +65,9 @@ class LLMClient:
         self._api_key = api_key
         self._openrouter_key = openrouter_key
         self._openrouter_base = openrouter_base
+        self._anthropic_key = anthropic_key
+        self._anthropic_base = anthropic_base
+        self._anthropic_version = anthropic_version
         self._record = record
         self._retired: set[str] = set()
 
@@ -77,20 +83,27 @@ class LLMClient:
             record=record,
             openrouter_key=config.OPENROUTER_API_KEY,
             openrouter_base=config.OPENROUTER_BASE_URL,
+            anthropic_key=config.ANTHROPIC_API_KEY,
+            anthropic_base=config.ANTHROPIC_BASE_URL,
+            anthropic_version=config.ANTHROPIC_VERSION,
         )
 
     def _key_for(self, provider: str) -> str:
-        return self._openrouter_key if provider == providers.OPENROUTER else self._api_key
+        if provider == providers.OPENROUTER:
+            return self._openrouter_key
+        if provider == providers.ANTHROPIC:
+            return self._anthropic_key
+        return self._api_key
 
     @property
     def enabled(self) -> bool:
         """True if at least one provider has a key, so an agent should attempt
         the LLM. A model whose provider has no key is skipped at call time."""
-        return bool(self._api_key or self._openrouter_key)
+        return bool(self._api_key or self._openrouter_key or self._anthropic_key)
 
     def describe(self) -> str:
         if not self.enabled:
-            return "OFF (no GEMINI_API_KEY or OPENROUTER_API_KEY)"
+            return "OFF (no GEMINI_API_KEY, OPENROUTER_API_KEY or ANTHROPIC_API_KEY)"
         return " -> ".join(self.models)
 
     def usage(self) -> str:
@@ -164,6 +177,9 @@ class LLMClient:
                     "gemini_key": self._api_key,
                     "openrouter_key": self._openrouter_key,
                     "openrouter_base": self._openrouter_base,
+                    "anthropic_key": self._anthropic_key,
+                    "anthropic_base": self._anthropic_base,
+                    "anthropic_version": self._anthropic_version,
                 },
             )
             text, tokens = generation.text, generation.tokens
